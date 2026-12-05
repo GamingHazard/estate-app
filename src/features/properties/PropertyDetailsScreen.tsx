@@ -9,6 +9,8 @@ import {
   Modal,
   Linking,
   Alert,
+  ActivityIndicator,
+  TextInput,
   NativeScrollEvent,
   NativeSyntheticEvent,
   useWindowDimensions,
@@ -19,11 +21,17 @@ import { useNavigation } from "@react-navigation/native";
 import { RouteProp } from "@react-navigation/native";
 import { useQuery } from "@tanstack/react-query";
 import { RootStackParamList, NavigationProp } from "../../shared/types";
-import { getQueryFn } from "../../shared/queryClient";
+import {
+  apiRequest,
+  getErrorMessage,
+  getQueryFn,
+} from "../../shared/queryClient";
 import {
   formatPropertyPrice,
   getListingPriceLabel,
   getPublishedListing,
+  getPublicUnits,
+  getUnitAvailabilityCounts,
   getPropertyDisplayLocation,
   PropertyListing,
 } from "../../data/property";
@@ -32,9 +40,7 @@ import { useSavedProperties } from "./SavedPropertiesContext";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { getOrCreatePropertyConversation } from "../messaging/messagingApi";
 import { formatDealMoney, getDealTimeRemaining } from "../../data/deal";
-
-const NO_IMAGE =
-  "https://upload.wikimedia.org/wikipedia/commons/thumb/6/65/No-Image-Placeholder.svg/624px-No-Image-Placeholder.svg.png";
+import { getPropertyImageSource } from "../../shared/utils/propertyImages";
 
 const QUICK_SPECIFICATION_PRIORITY = [
   "bedrooms",
@@ -62,6 +68,26 @@ type PolicyDetail = {
   details?: string;
 };
 
+type PropertyReview = {
+  id: string;
+  reviewerId: string;
+  rating: number;
+  comment: string;
+  status?: "active" | "flagged" | "hidden";
+  createdAt: string;
+  reviewer?: {
+    firstName?: string;
+    lastName?: string;
+    avatar?: { url?: string } | null;
+  } | null;
+};
+
+type PropertyReviewsResponse = {
+  reviews: PropertyReview[];
+  myReview?: PropertyReview | null;
+  summary: { averageRating: number; totalReviews: number };
+};
+
 const renderStars = (rating: number, size = 16, color = "#f5b301") =>
   Array.from({ length: 5 }).map((_, index) => {
     const isFilled = index < Math.round(rating);
@@ -79,11 +105,22 @@ const PropertyDetailsScreen = ({ route }: Props) => {
   const navigation = useNavigation<NavigationProp>();
   const { colors } = useTheme();
   const { user, openAuth } = useAuth();
-  const { isSaved, toggleSaved } = useSavedProperties();
+  const { isSaved, isSavePending, toggleSaved } = useSavedProperties();
   const { width } = useWindowDimensions();
   const galleryHeight = Math.min(360, Math.max(220, width * 0.72));
   const insets = useSafeAreaInsets();
   const { property, deal: routeDeal } = route.params;
+  const publishedListing = getPublishedListing(property);
+  const listingPurpose = publishedListing?.purpose ?? "rent";
+  const publicUnits = getPublicUnits(property.units, listingPurpose);
+  const unitCounts =
+    property.unitCounts?.[listingPurpose] ??
+    getUnitAvailabilityCounts(property.units, listingPurpose);
+  const totalListedUnits =
+    unitCounts.total || property.units.length || property.unitsAvailable;
+  const availableUnits =
+    property.unitCounts?.[listingPurpose]?.available ??
+    (property.units.length ? unitCounts.available : property.unitsAvailable);
   const dealNow = Date.now();
   const dealStartsAt = routeDeal ? new Date(routeDeal.startsAt).getTime() : NaN;
   const dealEndsAt = routeDeal?.endsAt
@@ -101,7 +138,7 @@ const PropertyDetailsScreen = ({ route }: Props) => {
   const galleryRef = useRef<ScrollView | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
   const [selectedUnitId, setSelectedUnitId] = useState<string | null>(
-    property.units[0]?.id ?? property.units[0]?.unitNumber ?? null,
+    publicUnits[0]?.id ?? publicUnits[0]?.unitNumber ?? null,
   );
   const [selectedImage, setSelectedImage] = useState<{
     url: string;
@@ -109,19 +146,23 @@ const PropertyDetailsScreen = ({ route }: Props) => {
   } | null>(null);
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [descriptionExpanded, setDescriptionExpanded] = useState(false);
-  const { data: ownerReviewSummary } = useQuery({
-    queryKey: ["users", String(property.ownerId), "reviews", "summary"],
-    queryFn: getQueryFn<{ summary: { averageRating: number; totalReviews: number } }>({
-      on401: "returnNull",
+  const [draftRating, setDraftRating] = useState(5);
+  const [draftComment, setDraftComment] = useState("");
+  const [isEditingReview, setIsEditingReview] = useState(false);
+  const [isSubmittingReview, setIsSubmittingReview] = useState(false);
+  const propertyReviewsQuery = useQuery({
+    queryKey: ["properties", String(property.id), "reviews", user?.id ?? "anonymous"],
+    queryFn: getQueryFn<PropertyReviewsResponse>({
+      on401: "throw",
+      authenticated: Boolean(user),
+      path: `/properties/${encodeURIComponent(String(property.id))}/reviews`,
     }),
-    enabled: Boolean(property.ownerId),
   });
 
   const selectedUnit =
-    property.units.find(
+    publicUnits.find(
       (unit) => (unit.id ?? unit.unitNumber) === selectedUnitId,
     ) ?? null;
-  const publishedListing = getPublishedListing(property);
   const isPropertyOwner = Boolean(
     user?.id &&
       property.ownerId &&
@@ -169,10 +210,10 @@ const PropertyDetailsScreen = ({ route }: Props) => {
     const images = selectedUnit?.images.length
       ? selectedUnit.images
       : property.images;
-    const sourceImages = images.length ? images : [{ url: NO_IMAGE }];
+    const sourceImages = images.length ? images : [{ url: "" }];
 
     return sourceImages.map((image, index) => ({
-      url: image.url || NO_IMAGE,
+      url: image.url,
       name: image.title || `Photo ${index + 1}`,
     }));
   }, [property.images, selectedUnit]);
@@ -270,7 +311,14 @@ const PropertyDetailsScreen = ({ route }: Props) => {
   const visiblePolicies = policyDetails.filter((policy) =>
     Boolean(policy.value?.trim() || policy.details?.trim()),
   );
-  const ownerRatingSummary = ownerReviewSummary?.summary ?? {
+  const reviewsResponse = propertyReviewsQuery.data;
+  const propertyReviews = reviewsResponse?.reviews ?? [];
+  const myReview =
+    reviewsResponse?.myReview ??
+    propertyReviews.find(
+      (review) => String(review.reviewerId) === String(user?.id),
+    );
+  const propertyRatingSummary = reviewsResponse?.summary ?? {
     averageRating: 0,
     totalReviews: 0,
   };
@@ -286,13 +334,72 @@ const PropertyDetailsScreen = ({ route }: Props) => {
     setSelectedImage(null);
   };
 
+  const submitPropertyReview = async () => {
+    if (!user) {
+      openAuth();
+      return;
+    }
+    if (isPropertyOwner) return;
+
+    setIsSubmittingReview(true);
+    try {
+      const payload = {
+        rating: draftRating,
+        comment: draftComment.trim(),
+      };
+      if (myReview) {
+        await apiRequest("PATCH", `/property-reviews/${myReview.id}`, payload);
+      } else {
+        await apiRequest(
+          "POST",
+          `/properties/${encodeURIComponent(String(property.id))}/reviews`,
+          payload,
+        );
+      }
+      setIsEditingReview(false);
+      await propertyReviewsQuery.refetch();
+    } catch (error) {
+      Alert.alert(
+        myReview ? "Unable to update review" : "Unable to submit review",
+        getErrorMessage(error, "Please try again."),
+      );
+    } finally {
+      setIsSubmittingReview(false);
+    }
+  };
+
+  const deletePropertyReview = () => {
+    if (!myReview) return;
+    Alert.alert("Delete review", "This will permanently remove your review.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: async () => {
+          try {
+            await apiRequest("DELETE", `/property-reviews/${myReview.id}`);
+            setDraftRating(5);
+            setDraftComment("");
+            setIsEditingReview(false);
+            await propertyReviewsQuery.refetch();
+          } catch (error) {
+            Alert.alert(
+              "Unable to delete review",
+              getErrorMessage(error, "Please try again."),
+            );
+          }
+        },
+      },
+    ]);
+  };
+
   const handleToggleSaved = () => {
     if (isPropertyOwner) return;
     if (!user) {
       openAuth();
       return;
     }
-    toggleSaved(property.id);
+    void toggleSaved(property);
   };
 
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -332,7 +439,7 @@ const PropertyDetailsScreen = ({ route }: Props) => {
                   ]}
                 >
                   <Image
-                    source={{ uri: image.url }}
+                    source={getPropertyImageSource(image.url)}
                     style={[
                       styles.galleryImage,
                       { width, height: galleryHeight },
@@ -364,7 +471,12 @@ const PropertyDetailsScreen = ({ route }: Props) => {
                 { top: insets.top + 12 },
               ]}
               onPress={handleToggleSaved}
+              disabled={isSavePending(property.id)}
               accessibilityRole="button"
+              accessibilityState={{
+                disabled: isSavePending(property.id),
+                busy: isSavePending(property.id),
+              }}
               accessibilityLabel={
                 isSaved(property.id) ? "Remove saved property" : "Save property"
               }
@@ -402,7 +514,7 @@ const PropertyDetailsScreen = ({ route }: Props) => {
                 {property.name}
               </Text>
             </View>
-            {property.unitsAvailable > 0 && (
+            {totalListedUnits > 0 && (
               <View
                 style={[
                   styles.availabilityBadge,
@@ -416,7 +528,7 @@ const PropertyDetailsScreen = ({ route }: Props) => {
                   ]}
                 />
                 <Text style={[styles.availabilityText, { color: colors.text }]}>
-                  {property.unitsAvailable} available
+                  {availableUnits} of {totalListedUnits} listed units available
                 </Text>
               </View>
             )}
@@ -485,7 +597,13 @@ const PropertyDetailsScreen = ({ route }: Props) => {
             </Text>
           )}
 
-          {property.units.length > 1 && (
+          {totalListedUnits > 0 && publicUnits.length === 0 && (
+            <Text style={[styles.bodyText, { color: colors.textMuted }]}>
+              No units are currently available for this listing.
+            </Text>
+          )}
+
+          {publicUnits.length > 1 && (
             <View style={styles.unitSection}>
               <Text style={[styles.sectionTitle, { color: colors.text }]}>
                 Select a unit
@@ -495,7 +613,7 @@ const PropertyDetailsScreen = ({ route }: Props) => {
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.unitTabsContent}
               >
-                {property.units.map((unit) => {
+                {publicUnits.map((unit) => {
                   const unitId = unit.id ?? unit.unitNumber;
                   const isSelected = selectedUnitId === unitId;
 
@@ -757,38 +875,190 @@ const PropertyDetailsScreen = ({ route }: Props) => {
               </View>
             </View>
           )}
-        </View>
-      </ScrollView>
 
-      {property.ownerId && (
-        <View
-          style={[
-            styles.ownerTrustSummary,
-            {
-              backgroundColor: colors.card,
-              borderColor: colors.border,
-            },
-          ]}
-        >
-          <View style={styles.ownerTrustRow}>
-            <Text style={[styles.ownerTrustLabel, { color: colors.textMuted }]}>
-              Lister rating
+          <View
+            style={[
+              styles.section,
+              styles.dividedSection,
+              { borderColor: colors.border },
+            ]}
+          >
+            <Text style={[styles.sectionTitle, { color: colors.text }]}>
+              Property reviews
             </Text>
-            <View style={styles.ownerTrustValue}>
-              <View style={styles.ownerStarRow}>
-                {renderStars(ownerRatingSummary.averageRating, 15)}
+            <View style={styles.propertyRatingSummary}>
+              <View style={styles.ratingStarsRow}>
+                {renderStars(propertyRatingSummary.averageRating, 17)}
               </View>
-              <Text style={[styles.ownerTrustScore, { color: colors.text }]}>
-                {ownerRatingSummary.averageRating.toFixed(1)}
+              <Text style={[styles.propertyRatingScore, { color: colors.text }]}>
+                {propertyRatingSummary.averageRating.toFixed(1)}
+              </Text>
+              <Text style={{ color: colors.textMuted }}>
+                ({propertyRatingSummary.totalReviews}{" "}
+                {propertyRatingSummary.totalReviews === 1 ? "review" : "reviews"})
               </Text>
             </View>
+            <Text style={[styles.unverifiedLabel, { color: colors.textMuted }]}>
+              Reviews are from signed-in users and are not transaction-verified.
+            </Text>
+
+            {propertyReviewsQuery.isLoading ? (
+              <ActivityIndicator color={colors.primary} style={styles.reviewLoading} />
+            ) : propertyReviewsQuery.isError ? (
+              <View style={styles.reviewMessage}>
+                <Text style={{ color: colors.textMuted }}>
+                  Property reviews could not be loaded.
+                </Text>
+                <TouchableOpacity onPress={() => void propertyReviewsQuery.refetch()}>
+                  <Text style={{ color: colors.primary, fontWeight: "700" }}>
+                    Try again
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            ) : propertyReviews.length ? (
+              <View style={styles.propertyReviewList}>
+                {propertyReviews.map((review) => {
+                  const reviewerName = [
+                    review.reviewer?.firstName,
+                    review.reviewer?.lastName,
+                  ]
+                    .filter(Boolean)
+                    .join(" ") || "Estate user";
+                  return (
+                    <View
+                      key={review.id}
+                      style={[
+                        styles.propertyReviewCard,
+                        { borderColor: colors.border, backgroundColor: colors.card },
+                      ]}
+                    >
+                      <View style={styles.propertyReviewHeader}>
+                        <Text style={[styles.propertyReviewAuthor, { color: colors.text }]}>
+                          {reviewerName}
+                        </Text>
+                        <Text style={[styles.propertyReviewDate, { color: colors.textMuted }]}>
+                          {new Date(review.createdAt).toLocaleDateString()}
+                        </Text>
+                      </View>
+                      <View style={styles.ratingStarsRow}>
+                        {renderStars(review.rating, 14)}
+                      </View>
+                      {review.comment ? (
+                        <Text style={[styles.propertyReviewComment, { color: colors.text }]}>
+                          {review.comment}
+                        </Text>
+                      ) : null}
+                    </View>
+                  );
+                })}
+              </View>
+            ) : (
+              <Text style={[styles.reviewMessage, { color: colors.textMuted }]}>
+                No reviews yet. Be the first to share feedback.
+              </Text>
+            )}
+
+            {isPropertyOwner ? (
+              <Text style={[styles.reviewMessage, { color: colors.textMuted }]}>
+                Property owners cannot review their own property.
+              </Text>
+            ) : !user ? (
+              <TouchableOpacity
+                style={[styles.reviewActionButton, { backgroundColor: colors.primary }]}
+                onPress={openAuth}
+                accessibilityRole="button"
+              >
+                <Text style={styles.reviewActionButtonText}>Sign in to review</Text>
+              </TouchableOpacity>
+            ) : myReview && !isEditingReview ? (
+              <View style={styles.ownReviewActions}>
+                <Text style={[styles.reviewMessage, { color: colors.textMuted }]}>
+                  {myReview.status && myReview.status !== "active"
+                    ? "Your review is awaiting moderation."
+                    : "You've already reviewed this property."}
+                </Text>
+                <TouchableOpacity
+                  onPress={() => {
+                    setDraftRating(myReview.rating);
+                    setDraftComment(myReview.comment);
+                    setIsEditingReview(true);
+                  }}
+                  accessibilityRole="button"
+                >
+                  <Text style={{ color: colors.primary, fontWeight: "700" }}>Edit</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={deletePropertyReview} accessibilityRole="button">
+                  <Text style={{ color: colors.destructive, fontWeight: "700" }}>Delete</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <View style={styles.reviewComposer}>
+                <Text style={[styles.reviewComposerTitle, { color: colors.text }]}>
+                  {myReview ? "Edit your review" : "Leave a review"}
+                </Text>
+                <View style={styles.reviewStarSelector}>
+                  {Array.from({ length: 5 }, (_, index) => {
+                    const rating = index + 1;
+                    return (
+                      <TouchableOpacity
+                        key={rating}
+                        onPress={() => setDraftRating(rating)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${rating} star${rating === 1 ? "" : "s"}`}
+                      >
+                        <Ionicons
+                          name={rating <= draftRating ? "star" : "star-outline"}
+                          size={26}
+                          color="#f5b301"
+                        />
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+                <TextInput
+                  value={draftComment}
+                  onChangeText={setDraftComment}
+                  placeholder="Share your feedback (optional)"
+                  placeholderTextColor={colors.textMuted}
+                  multiline
+                  maxLength={1000}
+                  style={[
+                    styles.reviewCommentInput,
+                    { color: colors.text, borderColor: colors.border },
+                  ]}
+                />
+                <TouchableOpacity
+                  style={[
+                    styles.reviewActionButton,
+                    { backgroundColor: colors.primary, opacity: isSubmittingReview ? 0.65 : 1 },
+                  ]}
+                  onPress={() => void submitPropertyReview()}
+                  disabled={isSubmittingReview}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.reviewActionButtonText}>
+                    {isSubmittingReview
+                      ? "Submitting..."
+                      : myReview
+                        ? "Save changes"
+                        : "Submit review"}
+                  </Text>
+                </TouchableOpacity>
+                {myReview ? (
+                  <TouchableOpacity
+                    onPress={() => setIsEditingReview(false)}
+                    disabled={isSubmittingReview}
+                  >
+                    <Text style={[styles.cancelReviewText, { color: colors.textMuted }]}>
+                      Cancel
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            )}
           </View>
-          <Text style={[styles.ownerTrustMeta, { color: colors.textMuted }]}>
-            {ownerRatingSummary.totalReviews} review
-            {ownerRatingSummary.totalReviews === 1 ? "" : "s"}
-          </Text>
         </View>
-      )}
+      </ScrollView>
 
       {!isPropertyOwner && (
         <View
@@ -869,7 +1139,7 @@ const PropertyDetailsScreen = ({ route }: Props) => {
           {selectedImage && (
             <View style={styles.modalContent}>
               <Image
-                source={{ uri: selectedImage.url || NO_IMAGE }}
+                source={getPropertyImageSource(selectedImage.url)}
                 style={styles.modalImage}
               />
               <Text style={styles.modalImageName}>{selectedImage.name}</Text>
@@ -1146,41 +1416,102 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     textAlign: "right",
   },
-  ownerTrustSummary: {
-    marginHorizontal: 16,
-    marginTop: 12,
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  ownerTrustRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 12,
-  },
-  ownerTrustLabel: {
-    fontSize: 13,
-    fontWeight: "600",
-  },
-  ownerTrustValue: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  ownerStarRow: {
+  ratingStarsRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 2,
   },
-  ownerTrustScore: {
+  propertyRatingSummary: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 7,
+  },
+  propertyRatingScore: {
+    fontSize: 18,
+    fontWeight: "700",
+  },
+  unverifiedLabel: {
+    fontSize: 12,
+    marginTop: 6,
+  },
+  reviewLoading: {
+    marginTop: 16,
+  },
+  reviewMessage: {
+    marginTop: 12,
+    fontSize: 13,
+  },
+  propertyReviewList: {
+    gap: 10,
+    marginTop: 14,
+  },
+  propertyReviewCard: {
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 12,
+  },
+  propertyReviewHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 8,
+  },
+  propertyReviewAuthor: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  propertyReviewDate: {
+    fontSize: 11,
+  },
+  propertyReviewComment: {
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: 8,
+  },
+  reviewComposer: {
+    gap: 10,
+    marginTop: 18,
+  },
+  reviewComposerTitle: {
     fontSize: 15,
     fontWeight: "700",
   },
-  ownerTrustMeta: {
-    marginTop: 4,
-    fontSize: 12,
+  reviewStarSelector: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  reviewCommentInput: {
+    minHeight: 84,
+    borderWidth: 1,
+    borderRadius: 8,
+    padding: 11,
+    textAlignVertical: "top",
+  },
+  reviewActionButton: {
+    alignSelf: "flex-start",
+    minHeight: 42,
+    borderRadius: 8,
+    paddingHorizontal: 15,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  reviewActionButtonText: {
+    color: "#fff",
+    fontWeight: "700",
+  },
+  ownReviewActions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 12,
+    marginTop: 10,
+  },
+  cancelReviewText: {
+    fontSize: 13,
+    fontWeight: "600",
+    textAlign: "center",
   },
   actionBar: {
     borderTopWidth: StyleSheet.hairlineWidth,

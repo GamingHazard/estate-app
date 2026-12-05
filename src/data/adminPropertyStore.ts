@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   MarketplacePropertyDraft,
   MarketplacePropertyRecord,
+  getUnitAvailabilityCounts,
 } from "./property";
 
 export type PropertyImage = {
@@ -26,9 +27,14 @@ export type UnitImage = {
 };
 
 export type PropertyUnit = {
+  floor?: string;
   unitNumber: string;
   rent: number;
   unitType: string;
+  occupancyStatus?: "unknown" | "vacant" | "occupied";
+  availabilityStatus?: "available" | "unavailable";
+  isArchived?: boolean;
+  archivedAt?: string | null;
   specifications: UnitSpecification[];
   images: UnitImage[];
 };
@@ -62,6 +68,7 @@ export type AdminProperty = {
   geography: string;
   description: string;
   images: PropertyImage[];
+  primaryImagePublicId?: string;
   features: string[];
   specifications: PropertySpecification[];
   location: { lat: number; lng: number };
@@ -113,13 +120,18 @@ export const adaptAdminPropertyForMarketplace = (
   }));
   const units = property.detailedUnits.map((unit) => ({
     unitNumber: unit.unitNumber,
+    floor: unit.floor ?? "",
     rent: unit.rent,
     unitType: unit.unitType,
     description: "",
     price: unit.rent,
     currency: "UGX",
     billingPeriod: "monthly" as const,
-    isAvailable: true,
+    occupancyStatus: unit.occupancyStatus ?? "unknown",
+    availabilityStatus: unit.availabilityStatus ?? "available",
+    isAvailable: (unit.availabilityStatus ?? "available") === "available",
+    isArchived: unit.isArchived === true,
+    archivedAt: unit.archivedAt ?? null,
     specifications: unit.specifications.map((item) => ({
       title: item.label,
       value: item.value,
@@ -149,6 +161,7 @@ export const adaptAdminPropertyForMarketplace = (
       url: image.url,
       publicId: image.public_id,
     })),
+    primaryImagePublicId: property.primaryImagePublicId,
     features: property.features,
     specifications,
     location: property.location,
@@ -343,8 +356,10 @@ export const adminPropertyStore = {
         propertyId: id,
       })),
       pricePerUnit: listing?.price ?? 0,
-      unitsAvailable:
-        draft.units.filter((unit) => unit.isAvailable).length || 1,
+      unitsAvailable: getUnitAvailabilityCounts(
+        draft.units,
+        listing?.purpose ?? "rent",
+      ).available,
       moderationStatus: "approved",
       createdAt: now,
       updatedAt: now,

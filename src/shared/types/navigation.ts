@@ -9,7 +9,7 @@ type PropertySnapshot = Property | AdminProperty;
 export interface RootStackParamList extends ParamListBase {
   // Main Tabs
   Home: undefined;
-  Deals: undefined;
+  Deals: { dealId?: string } | undefined;
   Saved: undefined;
   Messages: undefined;
   Settings: undefined;
@@ -31,10 +31,13 @@ export interface RootStackParamList extends ParamListBase {
     | undefined;
   AdminNotifications: undefined;
   AdminNotificationDetails: { notificationId: string };
+  Notifications: undefined;
+  NotificationDetails: { notificationId: string };
   AdminMessages: undefined;
   AdminSettings: undefined;
   Analytics: undefined;
   AdminManual: undefined;
+  Subscription: undefined;
   AdminPropertyDetails: {
     propertyId: string;
     propertySource?: PropertySource;
@@ -48,6 +51,8 @@ export interface RootStackParamList extends ParamListBase {
   TermsAndConditions: undefined;
   History: undefined;
   CustomerCare: undefined;
+  "Support Cases": undefined;
+  "Support Case Details": { caseId: string };
   PropertyDetails: { property: Property; deal?: Deal };
   "Lister Profile": { userId: string };
   NoInternet: undefined;
@@ -59,6 +64,7 @@ export interface RootStackParamList extends ParamListBase {
         participantName: string;
         participantAvatar: string;
         initialMessages: any[];
+        conversationType?: "property" | "support" | "admin_direct";
       }
     | undefined;
 }

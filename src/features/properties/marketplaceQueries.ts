@@ -11,6 +11,9 @@ export const marketplacePropertiesQueryOptions = () => ({
   queryKey: marketplacePropertiesQueryKey,
   queryFn: getQueryFn<unknown>({ on401: "throw" }),
   staleTime: 5 * 60 * 1000,
+  refetchInterval: 60_000,
+  refetchIntervalInBackground: false,
+  refetchOnWindowFocus: true,
 });
 
 export const marketplaceDealsQueryOptions = () => ({

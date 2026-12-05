@@ -580,6 +580,13 @@ export function AdminSettings() {
                 disabled={!preferences.notificationsEnabled || preferencesLoading || preferencesLoadError || isSavingPreferences}
               />
               <SettingRow
+                title="Property submissions"
+                description="New property profiles submitted for moderation."
+                value={preferences.adminPropertySubmissions}
+                onValueChange={(value) => void updatePreference("adminPropertySubmissions", value)}
+                disabled={!preferences.notificationsEnabled || preferencesLoading || preferencesLoadError || isSavingPreferences}
+              />
+              <SettingRow
                 title="Customer care requests"
                 description="New support requests that need an administrator's response."
                 value={preferences.customerCareRequests}

@@ -31,6 +31,7 @@ type AdminScreens = keyof Pick<
   | "Analytics"
   | "AdminSettings"
   | "AdminManual"
+  | "Subscription"
 >;
 
 type MenuItem = {
@@ -65,6 +66,11 @@ export function AdminSidebar({
       icon: "grid-outline",
       label: "Dashboard",
       screen: "Dashboard",
+    },
+    {
+      icon: "card-outline",
+      label: "Subscription Plans",
+      screen: "Subscription",
     },
     {
       icon: "add-circle-outline",

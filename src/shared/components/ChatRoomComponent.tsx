@@ -80,6 +80,7 @@ interface ChatRoomProps {
   initialMessages: ChatMessage[];
   onBack?: () => void;
   conversationId?: string;
+  conversationType?: "property" | "support" | "admin_direct";
 }
 
 const toChatMessage = (
@@ -132,9 +133,11 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
   initialMessages,
   onBack,
   conversationId,
+  conversationType,
 }) => {
   const { colors } = useTheme();
   const { user, openAuth } = useAuth();
+  const isReadOnlyConversation = conversationType === "admin_direct";
   const insets = useSafeAreaInsets();
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const messageImageWidth = Math.min(220, screenWidth * 0.56);
@@ -527,6 +530,10 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
     clientMessageId: string,
     replyToId?: string,
   ) => {
+    if (isReadOnlyConversation) {
+      Alert.alert("Read-only conversation", "You can read this Estate Team message but cannot reply.");
+      return;
+    }
     if (!conversationId) {
       Alert.alert("Unable to send message", "This chat is not connected to a conversation.");
       return;
@@ -622,6 +629,7 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
   };
 
   const handleSendMessage = () => {
+    if (isReadOnlyConversation) return;
     const text = inputText.trim();
     if (!text) return;
     if (!user) {
@@ -652,6 +660,7 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
   };
 
   const sendAttachment = (attachment: LocalAttachment) => {
+    if (isReadOnlyConversation) return;
     if (!user) {
       openAuth();
       return;
@@ -718,6 +727,7 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
   };
 
   const chooseAttachment = () => {
+    if (isReadOnlyConversation) return;
     Alert.alert("Add attachment", "Choose a photo, video, or document.", [
       {
         text: "Photo or video",
@@ -781,7 +791,7 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
     const replySwipeOffset = replySwipeOffsets.current[item.id];
     const swipeResponder = PanResponder.create({
       onMoveShouldSetPanResponder: (_, gesture) =>
-        Math.abs(gesture.dx) > 15 && Math.abs(gesture.dy) < 10,
+        !isReadOnlyConversation && Math.abs(gesture.dx) > 15 && Math.abs(gesture.dy) < 10,
       onPanResponderMove: (_, gesture) => {
         if (gesture.dx > 0) {
           replySwipeOffset.setValue(Math.min(gesture.dx, 72));
@@ -790,7 +800,7 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
         }
       },
       onPanResponderRelease: (_, gesture) => {
-        if (gesture.dx > 45) setReplyingTo(item);
+        if (!isReadOnlyConversation && gesture.dx > 45) setReplyingTo(item);
         Animated.spring(replySwipeOffset, {
           toValue: 0,
           useNativeDriver: true,
@@ -835,7 +845,7 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
         ]}
       >
         <Animated.View
-          {...swipeResponder.panHandlers}
+          {...(isReadOnlyConversation ? {} : swipeResponder.panHandlers)}
           style={[
             styles.messageSwipeRow,
             { transform: [{ translateX: replySwipeOffset }] },
@@ -1259,7 +1269,14 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
       />
 
       {/* Input Area */}
-      <KeyboardAvoidingView
+      {isReadOnlyConversation ? (
+        <View style={[styles.readOnlyNotice, { borderTopColor: colors.border, backgroundColor: colors.card }]}>
+          <Ionicons name="lock-closed-outline" size={18} color={colors.textMuted} />
+          <Text style={[styles.readOnlyNoticeText, { color: colors.textMuted }]}>
+            This message is from Estate Team. Replies are not available in this conversation.
+          </Text>
+        </View>
+      ) : <KeyboardAvoidingView
         behavior={Platform.OS === "ios" ? "padding" : "height"}
         keyboardVerticalOffset={insets.top}
         style={[
@@ -1341,7 +1358,7 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
           />
         </TouchableOpacity>
         </View>
-      </KeyboardAvoidingView>
+      </KeyboardAvoidingView>}
     </View>
   );
 };
@@ -1591,6 +1608,18 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     shadowOffset: { width: 0, height: -2 },
     elevation: 4,
+  },
+  readOnlyNotice: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderTopWidth: 1,
+    paddingHorizontal: 16,
+    paddingVertical: 15,
+  },
+  readOnlyNoticeText: {
+    flex: 1,
+    fontSize: 13,
   },
   composerRow: {
     flexDirection: "row",

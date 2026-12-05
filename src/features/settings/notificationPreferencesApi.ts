@@ -45,6 +45,8 @@ const isNotificationPreferences = (
     "customerCareRequests",
     "ownerPropertyReviews",
     "ownerPropertySaves",
+    "ownerPropertyStatusUpdates",
+    "adminPropertySubmissions",
     "promotionalEmails",
   ]);
 
@@ -109,7 +111,11 @@ export const projectNotificationPreferences = (
   ];
 
   if (role === "admin") {
-    fields.push("messageAndViewingUpdates", "customerCareRequests");
+    fields.push(
+      "messageAndViewingUpdates",
+      "customerCareRequests",
+      "adminPropertySubmissions",
+    );
   } else {
     fields.push(
       "messageAndViewingUpdates",
@@ -122,7 +128,11 @@ export const projectNotificationPreferences = (
       "savedSearchFrequency",
     );
     if (role === "landlord" || role === "propertyManager") {
-      fields.push("ownerPropertyReviews", "ownerPropertySaves");
+      fields.push(
+        "ownerPropertyReviews",
+        "ownerPropertySaves",
+        "ownerPropertyStatusUpdates",
+      );
     }
   }
 

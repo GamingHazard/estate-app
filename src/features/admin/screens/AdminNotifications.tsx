@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  ActivityIndicator,
   Alert,
   View,
   Text,
@@ -9,20 +10,33 @@ import {
 } from "react-native";
 import { useTheme } from "../../../shared/theme/ThemeContext";
 import { MaterialIcons } from "@expo/vector-icons";
-import { useNavigation } from "@react-navigation/native";
-import { useAdminNotifications } from "../../../shared/hooks/useAdminNotifications";
+import { useNavigation, useRoute } from "@react-navigation/native";
+import { useNotifications } from "../../../shared/hooks/useNotifications";
+import { getErrorMessage } from "../../../shared/queryClient";
 
 export function AdminNotifications() {
   const { colors } = useTheme();
   const navigation = useNavigation<any>();
+  const route = useRoute();
   const {
     notifications,
     unreadCount,
-    markAsRead,
     markAllAsRead,
     remove,
     clearAll,
-  } = useAdminNotifications();
+    isLoading,
+    isFetching,
+    hasNextPage,
+    fetchNextPage,
+    isFetchingNextPage,
+    isError,
+    error,
+    refetch,
+  } = useNotifications();
+  const detailsRoute =
+    route.name === "Notifications"
+      ? "NotificationDetails"
+      : "AdminNotificationDetails";
 
   const styles = StyleSheet.create({
     container: {
@@ -90,10 +104,22 @@ export function AdminNotifications() {
     emptyText: { color: colors.textMuted, marginTop: 6, textAlign: "center" },
   });
 
+  const runAction = async (action: () => Promise<unknown>, title: string) => {
+    try {
+      await action();
+    } catch (actionError) {
+      Alert.alert(title, getErrorMessage(actionError));
+    }
+  };
+
   const confirmClearAll = () => {
-    Alert.alert("Clear notifications", "Delete all admin notifications?", [
+    Alert.alert("Clear notifications", "Delete all notifications?", [
       { text: "Cancel", style: "cancel" },
-      { text: "Clear all", style: "destructive", onPress: clearAll },
+      {
+        text: "Clear all",
+        style: "destructive",
+        onPress: () => void runAction(clearAll, "Unable to clear notifications"),
+      },
     ]);
   };
 
@@ -103,7 +129,11 @@ export function AdminNotifications() {
       {
         text: "Delete",
         style: "destructive",
-        onPress: () => remove(id),
+        onPress: () =>
+          void runAction(
+            () => remove(id),
+            "Unable to delete notification",
+          ),
       },
     ]);
   };
@@ -114,10 +144,12 @@ export function AdminNotifications() {
     item: (typeof notifications)[number];
   }) => (
     <TouchableOpacity
-      style={[styles.notificationItem, !item.read && styles.unreadNotification]}
+      style={[
+        styles.notificationItem,
+        !item.isRead && styles.unreadNotification,
+      ]}
       onPress={() => {
-        markAsRead(item.id);
-        navigation.navigate("AdminNotificationDetails", {
+        navigation.navigate(detailsRoute, {
           notificationId: item.id,
         });
       }}
@@ -140,7 +172,7 @@ export function AdminNotifications() {
           />
         </TouchableOpacity>
       </View>
-      <Text style={styles.message}>{item.message}</Text>
+      <Text style={styles.message}>{item.body}</Text>
       <View style={styles.footer}>
         <Text style={styles.timestamp}>
           {new Date(item.createdAt).toLocaleString()}
@@ -159,7 +191,12 @@ export function AdminNotifications() {
         <View style={styles.headerActions}>
           <TouchableOpacity
             style={styles.headerButton}
-            onPress={markAllAsRead}
+            onPress={() =>
+              void runAction(
+                markAllAsRead,
+                "Unable to mark notifications as read",
+              )
+            }
             disabled={unreadCount === 0}
           >
             <Text style={styles.headerButtonText}>Mark all read</Text>
@@ -179,16 +216,48 @@ export function AdminNotifications() {
         data={notifications}
         renderItem={renderNotification}
         keyExtractor={(item) => item.id}
+        refreshing={isFetching && !isFetchingNextPage}
+        onRefresh={() => void refetch()}
+        onEndReached={() => {
+          if (hasNextPage && !isFetchingNextPage) {
+            void fetchNextPage();
+          }
+        }}
+        onEndReachedThreshold={0.4}
+        ListFooterComponent={
+          isFetchingNextPage ? (
+            <View style={styles.empty}>
+              <ActivityIndicator color={colors.primary} />
+            </View>
+          ) : null
+        }
+        ListHeaderComponent={
+          isError ? (
+            <View style={styles.empty}>
+              <Text style={styles.emptyTitle}>Could not load notifications</Text>
+              <Text style={styles.emptyText}>
+                {getErrorMessage(error, "Try again to refresh your inbox.")}
+              </Text>
+            </View>
+          ) : null
+        }
         ListEmptyComponent={
-          <View style={styles.empty}>
-            <MaterialIcons
-              name="notifications-none"
-              size={42}
-              color={colors.textMuted}
-            />
-            <Text style={styles.emptyTitle}>No notifications</Text>
-            <Text style={styles.emptyText}>You are all caught up.</Text>
-          </View>
+          isLoading ? (
+            <View style={styles.empty}>
+              <ActivityIndicator color={colors.primary} />
+              <Text style={styles.emptyText}>Loading notifications...</Text>
+            </View>
+          ) : isError ? null : (
+            <View style={styles.empty}>
+              <MaterialIcons
+                name="notifications-none"
+                size={42}
+                color={colors.textMuted}
+              />
+              <Text style={styles.emptyTitle}>No notifications</Text>
+              <Text style={styles.emptyText}>You are all caught up.</Text>
+            </View>
+          )
         }
       />
     </View>

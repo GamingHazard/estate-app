@@ -12,7 +12,7 @@ import { MaterialIcons, Ionicons } from "@expo/vector-icons";
 import { useNavigation } from "@react-navigation/native";
 import { StackNavigationProp } from "@react-navigation/stack";
 import { RootStackParamList } from "../../../shared/types/navigation";
-import { useAdminNotifications } from "../../../shared/hooks/useAdminNotifications";
+import { useNotifications } from "../../../shared/hooks/useNotifications";
 import { adminPropertyStore } from "../../../data/adminPropertyStore";
 import { useManagedProperties } from "../../properties/useProperties";
 import { getErrorMessage } from "../../../shared/queryClient";
@@ -22,7 +22,14 @@ type NavigationProp = StackNavigationProp<RootStackParamList>;
 export function Dashboard() {
   const { colors } = useTheme();
   const navigation = useNavigation<NavigationProp>();
-  const { notifications, unreadCount } = useAdminNotifications();
+  const {
+    notifications,
+    unreadCount,
+    isLoading: isNotificationsLoading,
+    isError: isNotificationsError,
+    error: notificationsError,
+    refetch: refetchNotifications,
+  } = useNotifications();
   const propertiesQuery = useManagedProperties();
   const databaseProperties = propertiesQuery.data ?? [];
   const isPropertiesLoading = propertiesQuery.isLoading;
@@ -330,7 +337,7 @@ export function Dashboard() {
               key={notification.id}
               style={[
                 styles.alertItem,
-                !notification.read && styles.alertUnread,
+                !notification.isRead && styles.alertUnread,
               ]}
               onPress={() =>
                 navigation.navigate("AdminNotificationDetails", {
@@ -340,13 +347,17 @@ export function Dashboard() {
             >
               <Ionicons
                 name={
-                  notification.read ? "notifications-outline" : "alert-circle"
+                  notification.isRead
+                    ? "notifications-outline"
+                    : "alert-circle"
                 }
                 size={18}
-                color={notification.read ? colors.textMuted : colors.warning}
+                color={
+                  notification.isRead ? colors.textMuted : colors.warning
+                }
               />
               <Text style={styles.alertText} numberOfLines={2}>
-                {notification.title}: {notification.message}
+                {notification.title}: {notification.body}
               </Text>
               <MaterialIcons
                 name="chevron-right"
@@ -355,9 +366,20 @@ export function Dashboard() {
               />
             </Pressable>
           ))}
-          {notifications.length === 0 && (
+          {isNotificationsLoading && notifications.length === 0 ? (
+            <Text style={styles.subtitle}>Loading notifications...</Text>
+          ) : isNotificationsError ? (
+            <Pressable onPress={() => void refetchNotifications()}>
+              <Text style={styles.subtitle}>
+                {getErrorMessage(
+                  notificationsError,
+                  "Unable to load notifications. Tap to retry.",
+                )}
+              </Text>
+            </Pressable>
+          ) : notifications.length === 0 ? (
             <Text style={styles.subtitle}>No notifications right now.</Text>
-          )}
+          ) : null}
         </View>
       </View>
       <View style={styles.section}>

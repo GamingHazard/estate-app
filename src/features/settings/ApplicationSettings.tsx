@@ -5,6 +5,7 @@ import {
   AppState,
   Linking,
   Pressable,
+  Platform,
   ScrollView,
   StyleSheet,
   Switch,
@@ -14,6 +15,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import * as Location from "expo-location";
+import * as Notifications from "expo-notifications";
 import appConfig from "../../../app.json";
 import { useTheme } from "../../shared/theme/ThemeContext";
 import { useAuth } from "../auth/AuthContext";
@@ -24,7 +26,7 @@ import { useNotificationPreferences } from "./useNotificationPreferences";
 
 type PermissionStatus = "granted" | "not-requested" | "not-allowed" | "blocked";
 type PermissionState = Record<
-  "camera" | "photos" | "location",
+  "camera" | "photos" | "location" | "notifications",
   PermissionStatus
 >;
 
@@ -71,16 +73,24 @@ const ApplicationSettings: React.FC = () => {
     setLoadError(false);
 
     try {
-      const [camera, photos, location] = await Promise.all([
+      const [camera, photos, location, notifications] = await Promise.all([
         ImagePicker.getCameraPermissionsAsync(),
         ImagePicker.getMediaLibraryPermissionsAsync(),
         Location.getForegroundPermissionsAsync(),
+        Platform.OS === "web"
+          ? Promise.resolve({
+              granted: false,
+              status: "undetermined",
+              canAskAgain: false,
+            })
+          : Notifications.getPermissionsAsync(),
       ]);
 
       setPermissions({
         camera: normalizePermission(camera),
         photos: normalizePermission(photos),
         location: normalizePermission(location),
+        notifications: normalizePermission(notifications),
       });
     } catch {
       setLoadError(true);
@@ -176,6 +186,7 @@ const ApplicationSettings: React.FC = () => {
   const renderFrequencyOption = (
     value: SavedSearchFrequency,
     label: string,
+    unavailable = false,
   ) => {
     const selected = preferences.savedSearchFrequency === value;
     const disabled =
@@ -183,7 +194,8 @@ const ApplicationSettings: React.FC = () => {
       preferencesLoadError ||
       isSavingPreferences ||
       !preferences.notificationsEnabled ||
-      !preferences.savedSearchMatches;
+      !preferences.savedSearchMatches ||
+      unavailable;
 
     return (
       <Pressable
@@ -347,12 +359,12 @@ const ApplicationSettings: React.FC = () => {
         )}
         {renderPreferenceRow(
           "Saved-search matches",
-          "Get alerts when new properties match searches you choose to save.",
+          "Saved-search matching is not connected in this release.",
           "search-outline",
           preferences.savedSearchMatches,
           (value) => void updatePreference("savedSearchMatches", value),
           false,
-          !preferences.notificationsEnabled,
+          true,
         )}
         {renderPreferenceRow(
           "Saved-property price and availability changes",
@@ -365,12 +377,12 @@ const ApplicationSettings: React.FC = () => {
         )}
         {renderPreferenceRow(
           "Saved-property reminders",
-          "Get occasional reminders about saved properties that are still available.",
+          "Scheduled saved-property reminders are not connected in this release.",
           "bookmark-outline",
           preferences.savedPropertyReminders,
           (value) => void updatePreference("savedPropertyReminders", value),
           false,
-          !preferences.notificationsEnabled,
+          true,
         )}
         {renderPreferenceRow(
           "Terms and conditions updates",
@@ -392,6 +404,18 @@ const ApplicationSettings: React.FC = () => {
         )}
         {isPropertyOwner
           ? renderPreferenceRow(
+              "Property approval updates",
+              "Get notified when your property is approved or rejected.",
+              "business-outline",
+              preferences.ownerPropertyStatusUpdates,
+              (value) =>
+                void updatePreference("ownerPropertyStatusUpdates", value),
+              false,
+              !preferences.notificationsEnabled,
+            )
+          : null}
+        {isPropertyOwner
+          ? renderPreferenceRow(
               "New property reviews",
               "Get notified when someone posts a review of your property.",
               "star-outline",
@@ -404,7 +428,7 @@ const ApplicationSettings: React.FC = () => {
         {isPropertyOwner
           ? renderPreferenceRow(
               "Property save activity",
-              "Get aggregate alerts when users save your properties; saver identities are not shared.",
+              "Get notified when a customer saves your property; saver identities are not shared.",
               "heart-outline",
               preferences.ownerPropertySaves,
               (value) => void updatePreference("ownerPropertySaves", value),
@@ -452,17 +476,16 @@ const ApplicationSettings: React.FC = () => {
           Saved-search alert frequency
         </Text>
         <Text style={[styles.rowDescription, { color: colors.textMuted }]}>
-          Choose how often matching-property alerts should be sent when
-          saved-search delivery is available.
+          Saved-search matching is not connected in this release.
         </Text>
         <View
           accessibilityRole="radiogroup"
           accessibilityLabel="Saved-search alert frequency"
           style={styles.frequencyOptions}
         >
-          {renderFrequencyOption("off", "Off")}
-          {renderFrequencyOption("daily", "Daily")}
-          {renderFrequencyOption("weekly", "Weekly")}
+          {renderFrequencyOption("off", "Off", true)}
+          {renderFrequencyOption("daily", "Daily", true)}
+          {renderFrequencyOption("weekly", "Weekly", true)}
         </View>
       </View>
 
@@ -580,6 +603,12 @@ const ApplicationSettings: React.FC = () => {
           "Used when choosing images from your device.",
           "images-outline",
           permissions?.photos,
+        )}
+        {renderPermissionRow(
+          "Push notifications",
+          "Push alerts require an installed iOS or Android app and device permission.",
+          "notifications-outline",
+          permissions?.notifications,
         )}
         {renderPermissionRow(
           "Location",

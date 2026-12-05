@@ -5,19 +5,19 @@ import { useTheme } from "../../shared/theme/ThemeContext";
 import {
   formatListingPrice,
   getListingPriceLabel,
+  getPrimaryPropertyImage,
   getPropertyCardFacts,
   getPropertyDisplayLocation,
   getPublishedListing,
   Property,
 } from "../../data/property";
 import { useAuth } from "../auth/AuthContext";
-
-const NO_IMAGE =
-  "https://upload.wikimedia.org/wikipedia/commons/thumb/6/65/No-Image-Placeholder.svg/624px-No-Image-Placeholder.svg.png";
+import { getPropertyImageSource } from "../../shared/utils/propertyImages";
 
 type Props = {
   property: Property;
   saved: boolean;
+  savePending: boolean;
   onPress: () => void;
   onToggleSaved: () => void;
 };
@@ -25,6 +25,7 @@ type Props = {
 export default function PropertyListingCard({
   property,
   saved,
+  savePending,
   onPress,
   onToggleSaved,
 }: Props) {
@@ -36,6 +37,7 @@ export default function PropertyListingCard({
       String(user.id) === String(property.ownerId),
   );
   const listing = getPublishedListing(property);
+  const primaryImage = getPrimaryPropertyImage(property);
   const facts = getPropertyCardFacts(property);
   const location = [property.estate, property.city].filter(Boolean).join(", ");
 
@@ -52,7 +54,7 @@ export default function PropertyListingCard({
     >
       <View style={styles.imageWrap}>
         <Image
-          source={{ uri: property.images[0]?.url || NO_IMAGE }}
+          source={getPropertyImageSource(primaryImage?.url)}
           style={styles.image}
           resizeMode="cover"
         />
@@ -69,7 +71,9 @@ export default function PropertyListingCard({
             <TouchableOpacity
               style={styles.saveButton}
               onPress={onToggleSaved}
+              disabled={savePending}
               accessibilityRole="button"
+              accessibilityState={{ disabled: savePending, busy: savePending }}
               accessibilityLabel={
                 saved ? "Remove saved property" : "Save property"
               }

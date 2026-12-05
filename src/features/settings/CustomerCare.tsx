@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useInternetConnection } from "../../shared/hooks/useInternetConnection";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   View,
   Text,
@@ -14,9 +15,40 @@ import * as ImagePicker from "expo-image-picker";
 import { useTheme } from "../../shared/theme/ThemeContext";
 import {
   Ionicons,
-  FontAwesome5,
   MaterialCommunityIcons,
 } from "@expo/vector-icons";
+import { useNavigation } from "@react-navigation/native";
+import { useAuth } from "../auth/AuthContext";
+import { NavigationProp } from "../../shared/types";
+import { getErrorMessage } from "../../shared/queryClient";
+import { createSupportCase } from "../support/supportApi";
+
+const MAX_SUPPORT_IMAGES = 5;
+const MAX_SUPPORT_IMAGE_BYTES = 5 * 1024 * 1024;
+const SUPPORT_IMAGE_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/heic",
+  "image/heif",
+]);
+
+const getSubmissionFingerprint = (
+  subject: string,
+  description: string,
+  images: ImagePicker.ImagePickerAsset[],
+) => {
+  const content = JSON.stringify({
+    subject,
+    description,
+    images: images.map((image) => image.uri),
+  });
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < content.length; index += 1) {
+    hash = Math.imul(hash ^ content.charCodeAt(index), 0x01000193);
+  }
+  return (hash >>> 0).toString(16);
+};
 
 const faqs = [
   {
@@ -42,42 +74,165 @@ const faqs = [
   {
     question: "How do I enable notifications?",
     answer:
-      "Open General Settings to choose notification categories. These preferences are currently saved on this device; notification delivery is not connected yet. Push notifications will also require device permission.",
+      "Open General Settings to choose notification categories and delivery channels. Push notifications also require device permission.",
   },
 ];
 
 const CustomerCare: React.FC = () => {
   const isConnected = useInternetConnection();
   const { colors } = useTheme();
+  const { user, openAuth } = useAuth();
+  const navigation = useNavigation<NavigationProp>();
   const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
   const [subject, setSubject] = useState("");
   const [description, setDescription] = useState("");
-  const [images, setImages] = useState<string[]>([]);
+  const [images, setImages] = useState<ImagePicker.ImagePickerAsset[]>([]);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
 
-  const handleSubmit = () => {
-    if (!subject || !description) {
+  const handleSubmit = async () => {
+    if (!user) {
+      openAuth();
+      return;
+    }
+
+    if (!isConnected) {
+      Alert.alert(
+        "No internet connection",
+        "Connect to the internet before sending a support request.",
+      );
+      return;
+    }
+
+    const trimmedSubject = subject.trim();
+    const trimmedDescription = description.trim();
+    if (!trimmedSubject || !trimmedDescription) {
       Alert.alert("Error", "Please fill in all fields.");
       return;
     }
-    // Here you would send the data to your backend or support system
-    Alert.alert(
-      "Submitted",
-      "Your issue has been reported. Our team will contact you soon.",
-    );
-    setSubject("");
-    setDescription("");
-    setImages([]);
+
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setIsSubmitting(true);
+
+    try {
+      const fingerprint = getSubmissionFingerprint(
+        trimmedSubject,
+        trimmedDescription,
+        images,
+      );
+      const storageKey = `support-case-submission:${user.id}`;
+      const storedValue = await AsyncStorage.getItem(storageKey);
+      let idempotencyKey: string | null = null;
+      if (storedValue) {
+        try {
+          const stored = JSON.parse(storedValue);
+          if (
+            stored?.fingerprint === fingerprint &&
+            typeof stored?.idempotencyKey === "string"
+          ) {
+            idempotencyKey = stored.idempotencyKey;
+          }
+        } catch {
+          idempotencyKey = null;
+        }
+      }
+
+      if (!idempotencyKey) {
+        idempotencyKey = `support-${Date.now()}-${Math.random()
+          .toString(36)
+          .slice(2)}`;
+        await AsyncStorage.setItem(
+          storageKey,
+          JSON.stringify({ fingerprint, idempotencyKey }),
+        );
+      }
+
+      const result = await createSupportCase(
+        trimmedSubject,
+        trimmedDescription,
+        images,
+        idempotencyKey,
+      );
+      if (result.deliveryStatus === "failed") {
+        Alert.alert(
+          "Request not sent",
+          "The support service could not accept this request. Your form is still saved here; retry from My Support Requests.",
+        );
+        return;
+      }
+
+      let cleanupNotice = "";
+      try {
+        await AsyncStorage.removeItem(storageKey);
+      } catch (storageError) {
+        console.error("Unable to clear the local support retry key", storageError);
+        cleanupNotice =
+          " Check My Support Requests before retrying this exact request.";
+      }
+      setSubject("");
+      setDescription("");
+      setImages([]);
+      if (result.deliveryStatus === "accepted") {
+        Alert.alert(
+          "Request submitted",
+          `Support has accepted your request. Reference: ${result.caseId}.${cleanupNotice}`,
+        );
+      } else {
+        Alert.alert(
+          "Request received",
+          `Your request is queued for delivery to support. Track its status under My Support Requests. Reference: ${result.caseId}.${cleanupNotice}`,
+        );
+      }
+    } catch (error) {
+      Alert.alert(
+        "Unable to send request",
+        `${getErrorMessage(error)} Your form is unchanged; retrying will safely reuse the same request key.`,
+      );
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    }
   };
 
   const pickImage = async () => {
-    let result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ["images"],
-      allowsMultipleSelection: true,
-      quality: 1,
-    });
-    if (!result.canceled && result.assets) {
-      const selected = result.assets.map((asset: any) => asset.uri);
-      setImages([...images, ...selected]);
+    const remaining = MAX_SUPPORT_IMAGES - images.length;
+    if (remaining <= 0) {
+      Alert.alert("Attachment limit", `Attach up to ${MAX_SUPPORT_IMAGES} images.`);
+      return;
+    }
+
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsMultipleSelection: true,
+        selectionLimit: remaining,
+        quality: 1,
+      });
+      if (!result.canceled && result.assets) {
+        const valid = result.assets.filter((image) => {
+          const mimeType = image.mimeType || "image/jpeg";
+          return (
+            SUPPORT_IMAGE_TYPES.has(mimeType) &&
+            (image.fileSize === undefined ||
+              image.fileSize <= MAX_SUPPORT_IMAGE_BYTES)
+          );
+        });
+        if (valid.length !== result.assets.length) {
+          Alert.alert(
+            "Some images were skipped",
+            "Only supported image types up to 5 MB can be attached.",
+          );
+        }
+        setImages((current) =>
+          [...current, ...valid].slice(0, MAX_SUPPORT_IMAGES),
+        );
+      }
+    } catch (error) {
+      Alert.alert(
+        "Unable to choose images",
+        error instanceof Error ? error.message : "Please try again.",
+      );
     }
   };
 
@@ -89,8 +244,20 @@ const CustomerCare: React.FC = () => {
         Customer Care Services
       </Text>
       <Text style={[styles.subHeader, { color: colors.text }]}>
-        We're here to help you with any questions or issues.
+        Send a request to support and track delivery and replies in My Support Requests.
       </Text>
+
+      <View style={styles.section}>
+        <TouchableOpacity
+          style={[styles.attachButton, { borderColor: colors.primary }]}
+          onPress={() => navigation.navigate("Support Cases")}
+          accessibilityRole="button"
+        >
+          <Text style={{ color: colors.primary, fontWeight: "bold" }}>
+            My Support Requests
+          </Text>
+        </TouchableOpacity>
+      </View>
 
       <View style={styles.section}>
         <Text style={[styles.sectionTitle, { color: colors.text }]}>
@@ -106,6 +273,7 @@ const CustomerCare: React.FC = () => {
             placeholderTextColor={colors.textMuted}
             value={subject}
             onChangeText={setSubject}
+            maxLength={160}
           />
           <TextInput
             style={[
@@ -119,6 +287,7 @@ const CustomerCare: React.FC = () => {
             onChangeText={setDescription}
             multiline
             numberOfLines={4}
+            maxLength={4000}
           />
 
           {/* Image Upload Btn */}
@@ -127,7 +296,7 @@ const CustomerCare: React.FC = () => {
             onPress={pickImage}
           >
             <Text style={{ color: colors.text, fontWeight: "bold" }}>
-              Attach Images/Screenshots{" "}
+              Attach Images/Screenshots ({images.length}/{MAX_SUPPORT_IMAGES}){" "}
               <MaterialCommunityIcons
                 name="camera-outline"
                 color={colors.textMuted}
@@ -136,15 +305,44 @@ const CustomerCare: React.FC = () => {
             </Text>
           </TouchableOpacity>
           <View style={styles.imagePreviewContainer}>
-            {images.map((uri, idx) => (
-              <Image key={idx} source={{ uri }} style={styles.imagePreview} />
+            {images.map((image, idx) => (
+              <TouchableOpacity
+                key={`${image.uri}-${idx}`}
+                style={styles.imagePreviewItem}
+                onPress={() =>
+                  setImages((current) =>
+                    current.filter((_, imageIndex) => imageIndex !== idx),
+                  )
+                }
+                accessibilityRole="button"
+                accessibilityLabel={`Remove attachment ${idx + 1}`}
+              >
+                <Image
+                  source={{ uri: image.uri }}
+                  style={styles.imagePreview}
+                />
+                <Ionicons
+                  name="close-circle"
+                  size={20}
+                  color={colors.text}
+                  style={styles.removePreview}
+                />
+              </TouchableOpacity>
             ))}
           </View>
           <TouchableOpacity
-            style={[styles.submitButton, { backgroundColor: colors.bg }]}
-            onPress={handleSubmit}
+            style={[
+              styles.submitButton,
+              { backgroundColor: colors.bg, opacity: isSubmitting ? 0.6 : 1 },
+            ]}
+            onPress={() => void handleSubmit()}
+            disabled={isSubmitting}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: isSubmitting, busy: isSubmitting }}
           >
-            <Text style={{ color: "#fff", fontWeight: "bold" }}>Submit</Text>
+            <Text style={{ color: "#fff", fontWeight: "bold" }}>
+              {isSubmitting ? "Sending..." : "Submit"}
+            </Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -294,6 +492,16 @@ const styles = StyleSheet.create({
     marginBottom: 8,
     borderWidth: 1,
     borderColor: "#ccc",
+  },
+  imagePreviewItem: {
+    position: "relative",
+  },
+  removePreview: {
+    position: "absolute",
+    top: 2,
+    right: 8,
+    backgroundColor: "#fff",
+    borderRadius: 10,
   },
   submitButton: {
     paddingVertical: 12,

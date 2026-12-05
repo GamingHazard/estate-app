@@ -36,7 +36,7 @@ export interface ServerMessage {
 
 export interface ServerConversation {
   id: string;
-  type?: "property" | "support";
+  type?: "property" | "support" | "admin_direct";
   property: unknown | null;
   supportUser?: ServerConversation["participants"][number] | string | null;
   supportAssignee?: ServerConversation["participants"][number] | string | null;

@@ -16,6 +16,8 @@ export type GeneralSettingsPreferences = {
   customerCareRequests: boolean;
   ownerPropertyReviews: boolean;
   ownerPropertySaves: boolean;
+  ownerPropertyStatusUpdates: boolean;
+  adminPropertySubmissions: boolean;
   promotionalEmails: boolean;
   savedSearchFrequency: SavedSearchFrequency;
   locationRecommendations: boolean;
@@ -38,6 +40,8 @@ export const DEFAULT_GENERAL_SETTINGS: GeneralSettingsPreferences = {
   customerCareRequests: true,
   ownerPropertyReviews: true,
   ownerPropertySaves: true,
+  ownerPropertyStatusUpdates: true,
+  adminPropertySubmissions: true,
   promotionalEmails: false,
   savedSearchFrequency: "daily",
   locationRecommendations: false,
@@ -106,6 +110,12 @@ const parsePreferences = (value: unknown): GeneralSettingsPreferences => {
     ownerPropertySaves: isBoolean(stored.ownerPropertySaves)
       ? stored.ownerPropertySaves
       : DEFAULT_GENERAL_SETTINGS.ownerPropertySaves,
+    ownerPropertyStatusUpdates: isBoolean(stored.ownerPropertyStatusUpdates)
+      ? stored.ownerPropertyStatusUpdates
+      : DEFAULT_GENERAL_SETTINGS.ownerPropertyStatusUpdates,
+    adminPropertySubmissions: isBoolean(stored.adminPropertySubmissions)
+      ? stored.adminPropertySubmissions
+      : DEFAULT_GENERAL_SETTINGS.adminPropertySubmissions,
     promotionalEmails: isBoolean(stored.promotionalEmails)
       ? stored.promotionalEmails
       : DEFAULT_GENERAL_SETTINGS.promotionalEmails,

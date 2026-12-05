@@ -5,6 +5,7 @@ import {
   Image,
   Pressable,
   ScrollView,
+  Switch,
   StyleSheet,
   Text,
   TextInput,
@@ -20,12 +21,18 @@ import { useAuth } from "../../auth/AuthContext";
 import {
   BillingPeriod,
   MarketplacePropertyRecord,
+  OccupancyStatus,
   PropertyImage,
   Property,
   PropertySpecification,
   PropertyUnit,
+  UnitAvailabilityStatus,
   getPublishedListing,
 } from "../../../data/property";
+import {
+  generateUnitDrafts,
+  MAX_GENERATED_UNITS,
+} from "../../../data/unitGeneration";
 import {
   AdminProperty,
   adminPropertyStore,
@@ -103,6 +110,9 @@ const isLegacyAdminProperty = (
   property !== undefined &&
   "price_per_unit" in property;
 
+const getPropertyImageKey = (image: PropertyImage) =>
+  image.id ?? image.publicId ?? image.url;
+
 const createInitialForm = (
   property?: PropertySnapshot,
   source?: PropertySource,
@@ -138,6 +148,7 @@ const createInitialForm = (
   }
 
   const images = (property?.images ?? []).map((image) => ({
+    id: "id" in image ? image.id : undefined,
     title:
       "title" in image && image.title
         ? image.title
@@ -150,10 +161,16 @@ const createInitialForm = (
           ? image.public_id
           : undefined,
   }));
+  const primaryImage = property?.primaryImagePublicId
+    ? images.find(
+        (image) => image.publicId === property.primaryImagePublicId,
+      ) ?? images[0]
+    : images[0];
   const legacyUnits = isLegacyProperty
     ? property.detailedUnits.map((unit, index) => ({
         id: `${property.id}-unit-${index}`,
         propertyId: property.id,
+        floor: unit.floor ?? "",
         unitNumber: unit.unitNumber,
         rent: unit.rent,
         unitType: unit.unitType,
@@ -161,7 +178,11 @@ const createInitialForm = (
         price: unit.rent,
         currency: "UGX",
         billingPeriod: "monthly" as const,
-        isAvailable: true,
+        occupancyStatus: unit.occupancyStatus ?? "unknown",
+        availabilityStatus: unit.availabilityStatus ?? "available",
+        isAvailable: (unit.availabilityStatus ?? "available") === "available",
+        isArchived: unit.isArchived === true,
+        archivedAt: unit.archivedAt ?? null,
         specifications: unit.specifications.map((specification) => ({
           title: specification.label,
           value: specification.value,
@@ -226,12 +247,22 @@ const createInitialForm = (
     lat: String(property?.location?.lat ?? ""),
     lng: String(property?.location?.lng ?? ""),
     images,
+    primaryImageKey: primaryImage
+      ? getPropertyImageKey(primaryImage)
+      : undefined,
     features:
       property?.features?.length ? [...property.features] : [""],
     specificationValues,
     customSpecifications,
     policies,
     units: isLegacyProperty ? legacyUnits : property?.units ?? [],
+    autoGenerateUnits: false,
+    generatorFloors: "G, 1-3",
+    generatorUnitsPerFloor: "20",
+    generatorPrefix: "",
+    generatorUnitType: propertyType,
+    generatorOccupancyStatus: "" as OccupancyStatus | "",
+    generatorAvailabilityStatus: "" as UnitAvailabilityStatus | "",
   };
 };
 
@@ -273,6 +304,18 @@ export const MarketplacePropertyCreation = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [imageGalleryPage, setImageGalleryPage] = useState(0);
   const [imageGalleryWidth, setImageGalleryWidth] = useState(0);
+  const [unitGenerationPreview, setUnitGenerationPreview] = useState<
+    PropertyUnit[]
+  >([]);
+  const [unitGenerationPreviewSearch, setUnitGenerationPreviewSearch] =
+    useState("");
+  const [unitGenerationPreviewPage, setUnitGenerationPreviewPage] = useState(0);
+  const [unitGenerationError, setUnitGenerationError] = useState("");
+  const [unitSearch, setUnitSearch] = useState("");
+  const [unitPage, setUnitPage] = useState(0);
+  const [expandedUnitIds, setExpandedUnitIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const imageGalleryRef = useRef<ScrollView>(null);
   const [form, setForm] = useState(() =>
     createInitialForm(propertySnapshot, propertySource),
@@ -329,6 +372,7 @@ export const MarketplacePropertyCreation = ({
         },
         activeProgress: { backgroundColor: colors.primary },
         stepLabel: { color: colors.textMuted, fontSize: 13, marginBottom: 18 },
+        muted: { color: colors.textMuted, fontSize: 13, lineHeight: 19 },
         sectionTitle: {
           color: colors.text,
           fontSize: 18,
@@ -428,6 +472,34 @@ export const MarketplacePropertyCreation = ({
         },
         imageWrap: { position: "relative" },
         image: { width: 84, height: 84, borderRadius: 8 },
+        primaryBadge: {
+          position: "absolute",
+          left: 4,
+          top: 4,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 2,
+          paddingHorizontal: 5,
+          height: 20,
+          borderRadius: 10,
+          backgroundColor: colors.primary,
+        },
+        primaryBadgeText: {
+          color: "white",
+          fontSize: 9,
+          fontWeight: "700",
+        },
+        setPrimaryButton: {
+          position: "absolute",
+          left: 4,
+          top: 4,
+          width: 28,
+          height: 28,
+          borderRadius: 14,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: "rgba(0,0,0,0.65)",
+        },
         imageButton: {
           width: 84,
           height: 84,
@@ -561,24 +633,44 @@ export const MarketplacePropertyCreation = ({
       quality: 1,
     });
     if (result.canceled) return;
-    update("images", [
-      ...form.images,
-      ...result.assets
-        .slice(0, 10 - form.images.length)
-        .map((asset, index) => ({
-          title:
-            asset.fileName ||
-            `Property photo ${form.images.length + index + 1}`,
-          url: asset.uri,
-          publicId: asset.fileName || undefined,
-        })),
-    ]);
+    const newImages = result.assets
+      .slice(0, 10 - form.images.length)
+      .map((asset, index) => ({
+        id: `draft-${Date.now()}-${form.images.length + index}`,
+        title:
+          asset.fileName ||
+          `Property photo ${form.images.length + index + 1}`,
+        url: asset.uri,
+        publicId: asset.fileName || undefined,
+      }));
+    update("images", [...form.images, ...newImages]);
+    if (!form.primaryImageKey && newImages[0]) {
+      update("primaryImageKey", getPropertyImageKey(newImages[0]));
+    }
+  };
+
+  const removePropertyImage = (index: number) => {
+    const removedImage = form.images[index];
+    const images = form.images.filter(
+      (_, currentIndex) => currentIndex !== index,
+    );
+    update("images", images);
+    if (
+      removedImage &&
+      getPropertyImageKey(removedImage) === form.primaryImageKey
+    ) {
+      update(
+        "primaryImageKey",
+        images[0] ? getPropertyImageKey(images[0]) : undefined,
+      );
+    }
   };
 
   const addUnit = () => {
     const unit: PropertyUnit = {
-      id: `draft-unit-${Date.now()}`,
+      id: `draft-unit-${Date.now()}-${form.units.length}`,
       propertyId: "",
+      floor: "",
       unitNumber: `Unit ${form.units.length + 1}`,
       rent: Number(form.price) || 0,
       unitType: propertyType,
@@ -586,11 +678,100 @@ export const MarketplacePropertyCreation = ({
       price: Number(form.price) || 0,
       currency: form.currency,
       billingPeriod: form.billingPeriod,
+      occupancyStatus: "unknown",
+      availabilityStatus: "available",
+      isArchived: false,
+      archivedAt: null,
       isAvailable: true,
       specifications: [],
       images: [],
     };
     update("units", [...form.units, unit]);
+    setUnitPage(Math.floor(form.units.length / 25));
+  };
+
+  const generateUnitsPreview = () => {
+    setUnitGenerationError("");
+    try {
+      const units = generateUnitDrafts(
+        {
+          floors: form.generatorFloors,
+          unitsPerFloor: form.generatorUnitsPerFloor,
+          prefix: form.generatorPrefix,
+          unitType: form.generatorUnitType || propertyType,
+          price: form.price,
+          currency: form.currency,
+          billingPeriod: form.billingPeriod,
+          occupancyStatus: form.generatorOccupancyStatus,
+          availabilityStatus: form.generatorAvailabilityStatus,
+        },
+        form.units,
+      );
+      setUnitGenerationPreview(units);
+      setUnitGenerationPreviewPage(0);
+      setUnitGenerationPreviewSearch("");
+    } catch (generationError) {
+      setUnitGenerationPreview([]);
+      setUnitGenerationError(
+        getErrorMessage(generationError, "Unable to generate unit numbers."),
+      );
+    }
+  };
+
+  const addGeneratedUnits = () => {
+    const unitNumbers = new Set(
+      form.units.map((unit) => unit.unitNumber.trim().toLowerCase()),
+    );
+    for (const unit of unitGenerationPreview) {
+      const normalizedNumber = unit.unitNumber.trim().toLowerCase();
+      if (!normalizedNumber || unitNumbers.has(normalizedNumber)) {
+        setUnitGenerationError(
+          `Unit number "${unit.unitNumber}" is empty or already exists.`,
+        );
+        return;
+      }
+      unitNumbers.add(normalizedNumber);
+    }
+    if (
+      !isEditing &&
+      form.units.length + unitGenerationPreview.length > MAX_GENERATED_UNITS
+    ) {
+      setUnitGenerationError(
+        `A new property can contain up to ${MAX_GENERATED_UNITS} units.`,
+      );
+      return;
+    }
+
+    update("units", [...form.units, ...unitGenerationPreview]);
+    setUnitPage(
+      Math.max(0, Math.ceil((form.units.length + unitGenerationPreview.length) / 25) - 1),
+    );
+    setUnitGenerationPreview([]);
+    setUnitGenerationError("");
+    update("autoGenerateUnits", false);
+  };
+
+  const updatePreviewUnitNumber = (unitId: string, unitNumber: string) => {
+    setUnitGenerationPreview((current) =>
+      current.map((unit) =>
+        unit.id === unitId ? { ...unit, unitNumber } : unit,
+      ),
+    );
+  };
+
+  const removePreviewUnit = (unitId: string) => {
+    setUnitGenerationPreview((current) =>
+      current.filter((unit) => unit.id !== unitId),
+    );
+  };
+
+  const toggleUnitExpanded = (unitId: string) => {
+    setExpandedUnitIds((current) => {
+      const next = new Set(current);
+      if (next.has(unitId)) next.delete(unitId);
+      else next.add(unitId);
+      return next;
+    });
   };
 
   const updateUnit = <K extends keyof PropertyUnit>(
@@ -662,6 +843,9 @@ export const MarketplacePropertyCreation = ({
       )
     )
       return "Complete each unit number and type.";
+    if (currentStep === "units" && unitGenerationPreview.length > 0) {
+      return "Add or clear the generated unit preview before continuing.";
+    }
     return "";
   };
 
@@ -700,6 +884,9 @@ export const MarketplacePropertyCreation = ({
       };
       const propertyImages = form.images.map((image, index) =>
         buildImageReference(image, index, "Property photo"),
+      );
+      const selectedPrimaryImageIndex = form.images.findIndex(
+        (image) => getPropertyImageKey(image) === form.primaryImageKey,
       );
       const units = form.units.map((unit, unitIndex) => ({
         ...unit,
@@ -751,6 +938,12 @@ export const MarketplacePropertyCreation = ({
         country: form.country.trim(),
         location: { lat: Number(form.lat) || 0, lng: Number(form.lng) || 0 },
         images: propertyImages,
+        primaryImageIndex:
+          selectedPrimaryImageIndex >= 0
+            ? selectedPrimaryImageIndex
+            : form.images.length > 0
+              ? 0
+              : null,
         features: form.features
           .map((feature) => feature.trim())
           .filter(Boolean),
@@ -767,9 +960,14 @@ export const MarketplacePropertyCreation = ({
       if (isEditing && propertySource === "local") {
         if (isLegacyAdminProperty(propertySnapshot, propertySource)) {
           const legacyUnits = form.units.map((unit) => ({
+            floor: unit.floor,
             unitNumber: unit.unitNumber,
             rent: unit.price ?? unit.rent,
             unitType: unit.unitType,
+            occupancyStatus: unit.occupancyStatus,
+            availabilityStatus: unit.availabilityStatus,
+            isArchived: unit.isArchived,
+            archivedAt: unit.archivedAt,
             specifications: unit.specifications.map((specification) => ({
               label: specification.title,
               value: specification.value,
@@ -795,6 +993,9 @@ export const MarketplacePropertyCreation = ({
               url: image.url,
               public_id: image.publicId || "",
             })),
+            primaryImagePublicId: form.images.find(
+              (image) => getPropertyImageKey(image) === form.primaryImageKey,
+            )?.publicId,
             features: payload.features,
             specifications,
             policies: {
@@ -840,6 +1041,9 @@ export const MarketplacePropertyCreation = ({
           country: payload.country,
           location: payload.location,
           images: form.images,
+          primaryImagePublicId: form.images.find(
+            (image) => getPropertyImageKey(image) === form.primaryImageKey,
+          )?.publicId,
           features: payload.features,
           specifications,
           policies: form.policies,
@@ -924,6 +1128,44 @@ export const MarketplacePropertyCreation = ({
       setIsSubmitting(false);
     }
   };
+
+  const matchingUnits = form.units
+    .map((unit, index) => ({ unit, index }))
+    .filter(({ unit }) => {
+      const query = unitSearch.trim().toLowerCase();
+      return (
+        !query ||
+        unit.unitNumber.toLowerCase().includes(query) ||
+        (unit.floor ?? "").toLowerCase().includes(query) ||
+        unit.unitType.toLowerCase().includes(query)
+      );
+    });
+  const unitListPageSize = 25;
+  const unitListPageCount = Math.max(
+    1,
+    Math.ceil(matchingUnits.length / unitListPageSize),
+  );
+  const displayedUnitPage = Math.min(unitPage, unitListPageCount - 1);
+  const visibleUnits = matchingUnits.slice(
+    displayedUnitPage * unitListPageSize,
+    (displayedUnitPage + 1) * unitListPageSize,
+  );
+  const matchingPreview = unitGenerationPreview
+    .map((unit, index) => ({ unit, index }))
+    .filter(({ unit }) =>
+      unit.unitNumber
+        .toLowerCase()
+        .includes(unitGenerationPreviewSearch.trim().toLowerCase()),
+    );
+  const previewPageSize = 15;
+  const previewPageCount = Math.max(
+    1,
+    Math.ceil(matchingPreview.length / previewPageSize),
+  );
+  const visiblePreview = matchingPreview.slice(
+    unitGenerationPreviewPage * previewPageSize,
+    (unitGenerationPreviewPage + 1) * previewPageSize,
+  );
 
   const renderStep = () => {
     if (currentStep === "listing")
@@ -1083,6 +1325,8 @@ export const MarketplacePropertyCreation = ({
                   {images.map((image, imageIndex) => {
                     const index =
                       pageIndex * PROPERTY_IMAGE_PAGE_SIZE + imageIndex;
+                    const isPrimary =
+                      getPropertyImageKey(image) === form.primaryImageKey;
                     return (
                       <View
                         key={`${image.url}-${index}`}
@@ -1092,16 +1336,43 @@ export const MarketplacePropertyCreation = ({
                           source={{ uri: image.url }}
                           style={styles.image}
                         />
+                        {isPrimary ? (
+                          <View
+                            style={styles.primaryBadge}
+                            accessibilityLabel="Primary property photo"
+                          >
+                            <MaterialIcons
+                              name="star"
+                              size={12}
+                              color="white"
+                            />
+                            <Text style={styles.primaryBadgeText}>
+                              Primary
+                            </Text>
+                          </View>
+                        ) : (
+                          <Pressable
+                            style={styles.setPrimaryButton}
+                            onPress={() =>
+                              update(
+                                "primaryImageKey",
+                                getPropertyImageKey(image),
+                              )
+                            }
+                            accessibilityRole="button"
+                            accessibilityLabel={`Set property photo ${index + 1} as primary`}
+                            accessibilityHint="Makes this the main image shown in property listings."
+                          >
+                            <MaterialIcons
+                              name="star-border"
+                              size={18}
+                              color="white"
+                            />
+                          </Pressable>
+                        )}
                         <Pressable
                           style={styles.removeButton}
-                          onPress={() =>
-                            update(
-                              "images",
-                              form.images.filter(
-                                (_, currentIndex) => currentIndex !== index,
-                              ),
-                            )
-                          }
+                          onPress={() => removePropertyImage(index)}
                           accessibilityRole="button"
                           accessibilityLabel={`Remove property image ${index + 1}`}
                         >
@@ -1464,177 +1735,481 @@ export const MarketplacePropertyCreation = ({
         <>
           <Text style={styles.sectionTitle}>Units</Text>
           <Text style={styles.stepLabel}>
-            Add units only when the property contains separately offered spaces.
+            Add units manually or generate a numbered batch. Availability and
+            occupancy are managed from the property details page.
           </Text>
-          {form.units.map((unit, index) => (
-            <View style={styles.card} key={unit.id}>
-              <Text style={styles.label}>Unit {index + 1}</Text>
-              {(["unitNumber", "unitType"] as const).map((key) => (
-                <TextInput
-                  key={key}
-                  style={styles.input}
-                  value={String(unit[key])}
-                  onChangeText={(value) => updateUnit(index, key, value)}
-                  placeholder={
-                    key === "unitNumber" ? "Unit number" : "Unit type"
-                  }
-                  placeholderTextColor={colors.textMuted}
-                />
-              ))}
-              <TextInput
-                style={[styles.input, styles.textArea]}
-                value={unit.description}
-                onChangeText={(value) =>
-                  updateUnit(index, "description", value)
-                }
-                placeholder="Unit description and suitable uses"
-                placeholderTextColor={colors.textMuted}
-                multiline
-              />
+          <View style={[styles.card, styles.row]}>
+            <Text style={[styles.label, { flex: 1, marginBottom: 0 }]}>
+              Auto-generate units
+            </Text>
+            <Switch
+              value={form.autoGenerateUnits}
+              onValueChange={(value) => update("autoGenerateUnits", value)}
+              accessibilityLabel="Show automatic unit generation options"
+            />
+          </View>
+          {form.autoGenerateUnits && (
+            <View style={styles.card}>
+              <Text style={styles.label}>Floors</Text>
               <TextInput
                 style={styles.input}
-                value={String(unit.price ?? "")}
-                onChangeText={(value) =>
-                  updateUnit(index, "price", Number(value) || 0)
-                }
-                placeholder="Unit price override"
+                value={form.generatorFloors}
+                onChangeText={(value) => update("generatorFloors", value)}
+                placeholder="For example G, 1-3"
                 placeholderTextColor={colors.textMuted}
-                keyboardType="numeric"
+                autoCapitalize="characters"
               />
-              <Text style={styles.label}>Unit specifications</Text>
-              {unit.specifications.map((specification, specificationIndex) => (
-                <View
-                  style={styles.card}
-                  key={`unit-${unit.id}-specification-${specificationIndex}`}
+              <Text style={styles.label}>Units per floor</Text>
+              <TextInput
+                style={styles.input}
+                value={form.generatorUnitsPerFloor}
+                onChangeText={(value) =>
+                  update("generatorUnitsPerFloor", value)
+                }
+                keyboardType="numeric"
+                placeholder="20"
+                placeholderTextColor={colors.textMuted}
+              />
+              <Text style={styles.label}>Number prefix (optional)</Text>
+              <TextInput
+                style={styles.input}
+                value={form.generatorPrefix}
+                onChangeText={(value) => update("generatorPrefix", value)}
+                placeholder="For example A"
+                placeholderTextColor={colors.textMuted}
+              />
+              <Text style={styles.label}>Unit type</Text>
+              <TextInput
+                style={styles.input}
+                value={form.generatorUnitType}
+                onChangeText={(value) => update("generatorUnitType", value)}
+                placeholder="Unit type"
+                placeholderTextColor={colors.textMuted}
+              />
+              <Text style={styles.label}>Initial occupancy</Text>
+              <View style={styles.picker}>
+                <Picker
+                  selectedValue={form.generatorOccupancyStatus}
+                  onValueChange={(value) =>
+                    update(
+                      "generatorOccupancyStatus",
+                      value as OccupancyStatus | "",
+                    )
+                  }
                 >
+                  <Picker.Item label="Choose occupancy" value="" />
+                  <Picker.Item label="Unknown" value="unknown" />
+                  <Picker.Item label="Vacant" value="vacant" />
+                  <Picker.Item label="Occupied" value="occupied" />
+                </Picker>
+              </View>
+              <Text style={styles.label}>Initial listing availability</Text>
+              <View style={styles.picker}>
+                <Picker
+                  selectedValue={form.generatorAvailabilityStatus}
+                  onValueChange={(value) =>
+                    update(
+                      "generatorAvailabilityStatus",
+                      value as UnitAvailabilityStatus | "",
+                    )
+                  }
+                >
+                  <Picker.Item label="Choose availability" value="" />
+                  <Picker.Item label="Available" value="available" />
+                  <Picker.Item label="Unavailable" value="unavailable" />
+                </Picker>
+              </View>
+              <Text style={[styles.muted, { marginBottom: 12 }]}>
+                Generated units use the property’s listing price and billing
+                period. You can edit unit details after adding them.
+              </Text>
+              <Pressable
+                style={[styles.footerButton, styles.primaryButton]}
+                onPress={generateUnitsPreview}
+              >
+                <Text style={styles.primaryText}>Preview units</Text>
+              </Pressable>
+            </View>
+          )}
+          {unitGenerationError ? (
+            <Text style={styles.error}>{unitGenerationError}</Text>
+          ) : null}
+          {unitGenerationPreview.length > 0 && (
+            <View style={styles.card}>
+              <Text style={styles.label}>
+                Preview {unitGenerationPreview.length} generated units
+              </Text>
+              <TextInput
+                style={styles.input}
+                value={unitGenerationPreviewSearch}
+                onChangeText={(value) => {
+                  setUnitGenerationPreviewSearch(value);
+                  setUnitGenerationPreviewPage(0);
+                }}
+                placeholder="Find a unit number in the preview"
+                placeholderTextColor={colors.textMuted}
+                autoCapitalize="none"
+              />
+              {visiblePreview.map(({ unit }) => (
+                <View key={unit.id} style={[styles.row, { marginBottom: 8 }]}>
                   <TextInput
-                    style={styles.input}
-                    value={specification.title}
+                    style={[styles.input, { flex: 1, marginBottom: 0 }]}
+                    value={unit.unitNumber}
                     onChangeText={(value) =>
-                      updateUnit(
-                        index,
-                        "specifications",
-                        unit.specifications.map((item, itemIndex) =>
-                          itemIndex === specificationIndex
-                            ? { ...item, title: value }
-                            : item,
-                        ),
-                      )
+                      updatePreviewUnitNumber(unit.id ?? "", value)
                     }
-                    placeholder="Specification name"
-                    placeholderTextColor={colors.textMuted}
-                  />
-                  <TextInput
-                    style={styles.input}
-                    value={specification.value}
-                    onChangeText={(value) =>
-                      updateUnit(
-                        index,
-                        "specifications",
-                        unit.specifications.map((item, itemIndex) =>
-                          itemIndex === specificationIndex
-                            ? { ...item, value }
-                            : item,
-                        ),
-                      )
-                    }
-                    placeholder="Value"
-                    placeholderTextColor={colors.textMuted}
+                    accessibilityLabel={`Unit number for ${unit.unitNumber}`}
                   />
                   <Pressable
-                    onPress={() =>
-                      updateUnit(
-                        index,
-                        "specifications",
-                        unit.specifications.filter(
-                          (_, itemIndex) => itemIndex !== specificationIndex,
-                        ),
-                      )
-                    }
+                    onPress={() => removePreviewUnit(unit.id ?? "")}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove ${unit.unitNumber} from preview`}
                   >
-                    <Text style={{ color: colors.destructive }}>
-                      Remove specification
-                    </Text>
+                    <MaterialIcons
+                      name="close"
+                      size={22}
+                      color={colors.destructive}
+                    />
                   </Pressable>
                 </View>
               ))}
-              <Pressable
-                onPress={() =>
-                  updateUnit(index, "specifications", [
-                    ...unit.specifications,
-                    { title: "", value: "" },
-                  ])
-                }
-              >
-                <Text style={{ color: colors.primary }}>
-                  + Add unit specification
+              <View style={[styles.row, { justifyContent: "space-between" }]}>
+                <Pressable
+                  disabled={unitGenerationPreviewPage === 0}
+                  onPress={() =>
+                    setUnitGenerationPreviewPage((page) => Math.max(0, page - 1))
+                  }
+                >
+                  <Text
+                    style={{
+                      color:
+                        unitGenerationPreviewPage === 0
+                          ? colors.textMuted
+                          : colors.primary,
+                    }}
+                  >
+                    Previous
+                  </Text>
+                </Pressable>
+                <Text style={{ color: colors.textMuted }}>
+                  Page {unitGenerationPreviewPage + 1} of {previewPageCount}
                 </Text>
-              </Pressable>
-              <View style={styles.imageGrid}>
-                {unit.images.map((image, imageIndex) => (
-                  <View
-                    key={`${image.url}-${imageIndex}`}
-                    style={styles.imageWrap}
+                <Pressable
+                  disabled={unitGenerationPreviewPage >= previewPageCount - 1}
+                  onPress={() =>
+                    setUnitGenerationPreviewPage((page) =>
+                      Math.min(previewPageCount - 1, page + 1),
+                    )
+                  }
+                >
+                  <Text
+                    style={{
+                      color:
+                        unitGenerationPreviewPage >= previewPageCount - 1
+                          ? colors.textMuted
+                          : colors.primary,
+                    }}
                   >
-                    <Image source={{ uri: image.url }} style={styles.image} />
-                    <Pressable
-                      style={styles.removeButton}
-                      onPress={() =>
-                        updateUnit(
-                          index,
-                          "images",
-                          unit.images.filter(
-                            (_, currentIndex) => currentIndex !== imageIndex,
-                          ),
-                        )
-                      }
-                    >
-                      <MaterialIcons name="close" size={14} color="white" />
-                    </Pressable>
-                  </View>
-                ))}
-                {unit.images.length < 5 && (
-                  <Pressable
-                    style={styles.imageButton}
-                    onPress={() => addUnitImages(index)}
-                  >
-                    <MaterialIcons
-                      name="add-photo-alternate"
-                      size={24}
-                      color={colors.textMuted}
-                    />
-                  </Pressable>
-                )}
+                    Next
+                  </Text>
+                </Pressable>
               </View>
               <Pressable
-                style={styles.row}
-                onPress={() =>
-                  updateUnit(index, "isAvailable", !unit.isAvailable)
-                }
+                style={[
+                  styles.footerButton,
+                  styles.primaryButton,
+                  { marginTop: 12 },
+                ]}
+                onPress={addGeneratedUnits}
               >
-                <MaterialIcons
-                  name={
-                    unit.isAvailable ? "check-box" : "check-box-outline-blank"
-                  }
-                  size={22}
-                  color={colors.primary}
-                />
-                <Text style={{ color: colors.text }}>Available</Text>
+                <Text style={styles.primaryText}>
+                  Add {unitGenerationPreview.length} units
+                </Text>
               </Pressable>
               <Pressable
-                onPress={() =>
-                  update(
-                    "units",
-                    form.units.filter(
-                      (_, currentIndex) => currentIndex !== index,
-                    ),
-                  )
-                }
+                style={{ alignSelf: "center", marginTop: 12 }}
+                onPress={() => setUnitGenerationPreview([])}
               >
-                <Text style={{ color: colors.destructive }}>Remove unit</Text>
+                <Text style={{ color: colors.destructive }}>
+                  Clear preview
+                </Text>
               </Pressable>
             </View>
-          ))}
+          )}
+          <View style={[styles.row, { marginBottom: 10 }]}>
+            <Text style={{ color: colors.text, flex: 1 }}>
+              {form.units.length} units
+            </Text>
+            {form.units.length > 0 && (
+              <TextInput
+                style={[styles.input, { flex: 2, marginBottom: 0 }]}
+                value={unitSearch}
+                onChangeText={(value) => {
+                  setUnitSearch(value);
+                  setUnitPage(0);
+                }}
+                placeholder="Find by unit, floor, or type"
+                placeholderTextColor={colors.textMuted}
+                autoCapitalize="none"
+              />
+            )}
+          </View>
+          {visibleUnits.map(({ unit, index }) => {
+            const unitId = unit.id ?? `${unit.unitNumber}-${index}`;
+            const expanded = expandedUnitIds.has(unitId);
+            const canRemove =
+              !isEditing || unit.id?.startsWith("draft-unit-") === true;
+            return (
+              <View style={styles.card} key={unitId}>
+                <Pressable
+                  style={[styles.row, { justifyContent: "space-between" }]}
+                  onPress={() => toggleUnitExpanded(unitId)}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded }}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.label}>
+                      {unit.unitNumber}
+                      {unit.floor ? ` · Floor ${unit.floor}` : ""}
+                    </Text>
+                    <Text style={{ color: colors.textMuted }}>
+                      {unit.unitType}
+                      {unit.isArchived ? " · Archived" : ""}
+                    </Text>
+                  </View>
+                  <Ionicons
+                    name={expanded ? "chevron-up" : "chevron-down"}
+                    size={20}
+                    color={colors.textMuted}
+                  />
+                </Pressable>
+                {expanded && (
+                  <>
+                    <TextInput
+                      style={styles.input}
+                      value={unit.unitNumber}
+                      onChangeText={(value) =>
+                        updateUnit(index, "unitNumber", value)
+                      }
+                      placeholder="Unit number"
+                      placeholderTextColor={colors.textMuted}
+                    />
+                    <TextInput
+                      style={styles.input}
+                      value={unit.floor ?? ""}
+                      onChangeText={(value) => updateUnit(index, "floor", value)}
+                      placeholder="Floor (optional)"
+                      placeholderTextColor={colors.textMuted}
+                    />
+                    <TextInput
+                      style={styles.input}
+                      value={unit.unitType}
+                      onChangeText={(value) =>
+                        updateUnit(index, "unitType", value)
+                      }
+                      placeholder="Unit type"
+                      placeholderTextColor={colors.textMuted}
+                    />
+                    <TextInput
+                      style={[styles.input, styles.textArea]}
+                      value={unit.description ?? ""}
+                      onChangeText={(value) =>
+                        updateUnit(index, "description", value)
+                      }
+                      placeholder="Unit description and suitable uses"
+                      placeholderTextColor={colors.textMuted}
+                      multiline
+                    />
+                    <TextInput
+                      style={styles.input}
+                      value={String(unit.price ?? "")}
+                      onChangeText={(value) =>
+                        updateUnit(index, "price", Number(value) || 0)
+                      }
+                      placeholder="Unit price override"
+                      placeholderTextColor={colors.textMuted}
+                      keyboardType="numeric"
+                    />
+                    <Text style={styles.label}>Unit specifications</Text>
+                    {unit.specifications.map(
+                      (specification, specificationIndex) => (
+                        <View
+                          style={styles.card}
+                          key={`unit-${unit.id}-specification-${specificationIndex}`}
+                        >
+                          <TextInput
+                            style={styles.input}
+                            value={specification.title}
+                            onChangeText={(value) =>
+                              updateUnit(
+                                index,
+                                "specifications",
+                                unit.specifications.map((item, itemIndex) =>
+                                  itemIndex === specificationIndex
+                                    ? { ...item, title: value }
+                                    : item,
+                                ),
+                              )
+                            }
+                            placeholder="Specification name"
+                            placeholderTextColor={colors.textMuted}
+                          />
+                          <TextInput
+                            style={styles.input}
+                            value={specification.value}
+                            onChangeText={(value) =>
+                              updateUnit(
+                                index,
+                                "specifications",
+                                unit.specifications.map((item, itemIndex) =>
+                                  itemIndex === specificationIndex
+                                    ? { ...item, value }
+                                    : item,
+                                ),
+                              )
+                            }
+                            placeholder="Value"
+                            placeholderTextColor={colors.textMuted}
+                          />
+                          <Pressable
+                            onPress={() =>
+                              updateUnit(
+                                index,
+                                "specifications",
+                                unit.specifications.filter(
+                                  (_, itemIndex) =>
+                                    itemIndex !== specificationIndex,
+                                ),
+                              )
+                            }
+                          >
+                            <Text style={{ color: colors.destructive }}>
+                              Remove specification
+                            </Text>
+                          </Pressable>
+                        </View>
+                      ),
+                    )}
+                    <Pressable
+                      onPress={() =>
+                        updateUnit(index, "specifications", [
+                          ...unit.specifications,
+                          { title: "", value: "" },
+                        ])
+                      }
+                    >
+                      <Text style={{ color: colors.primary }}>
+                        + Add unit specification
+                      </Text>
+                    </Pressable>
+                    <View style={styles.imageGrid}>
+                      {unit.images.map((image, imageIndex) => (
+                        <View
+                          key={`${image.url}-${imageIndex}`}
+                          style={styles.imageWrap}
+                        >
+                          <Image
+                            source={{ uri: image.url }}
+                            style={styles.image}
+                          />
+                          <Pressable
+                            style={styles.removeButton}
+                            onPress={() =>
+                              updateUnit(
+                                index,
+                                "images",
+                                unit.images.filter(
+                                  (_, currentIndex) =>
+                                    currentIndex !== imageIndex,
+                                ),
+                              )
+                            }
+                          >
+                            <MaterialIcons
+                              name="close"
+                              size={14}
+                              color="white"
+                            />
+                          </Pressable>
+                        </View>
+                      ))}
+                      {unit.images.length < 5 && (
+                        <Pressable
+                          style={styles.imageButton}
+                          onPress={() => addUnitImages(index)}
+                        >
+                          <MaterialIcons
+                            name="add-photo-alternate"
+                            size={24}
+                            color={colors.textMuted}
+                          />
+                        </Pressable>
+                      )}
+                    </View>
+                    {canRemove && (
+                      <Pressable
+                        onPress={() =>
+                          update(
+                            "units",
+                            form.units.filter(
+                              (_, currentIndex) => currentIndex !== index,
+                            ),
+                          )
+                        }
+                      >
+                        <Text style={{ color: colors.destructive }}>
+                          Remove unsaved unit
+                        </Text>
+                      </Pressable>
+                    )}
+                  </>
+                )}
+              </View>
+            );
+          })}
+          {matchingUnits.length > unitListPageSize && (
+            <View style={[styles.row, { justifyContent: "space-between" }]}>
+              <Pressable
+                onPress={() =>
+                  setUnitPage((page) => Math.max(0, page - 1))
+                }
+                disabled={displayedUnitPage === 0}
+              >
+                <Text
+                  style={{
+                    color:
+                      displayedUnitPage === 0
+                        ? colors.textMuted
+                        : colors.primary,
+                  }}
+                >
+                  Previous
+                </Text>
+              </Pressable>
+              <Text style={{ color: colors.textMuted }}>
+                Page {displayedUnitPage + 1} of {unitListPageCount}
+              </Text>
+              <Pressable
+                onPress={() =>
+                  setUnitPage((page) =>
+                    Math.min(unitListPageCount - 1, page + 1),
+                  )
+                }
+                disabled={displayedUnitPage >= unitListPageCount - 1}
+              >
+                <Text
+                  style={{
+                    color:
+                      displayedUnitPage >= unitListPageCount - 1
+                        ? colors.textMuted
+                        : colors.primary,
+                  }}
+                >
+                  Next
+                </Text>
+              </Pressable>
+            </View>
+          )}
           <Pressable onPress={addUnit}>
             <Text style={{ color: colors.primary }}>+ Add unit</Text>
           </Pressable>

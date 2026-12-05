@@ -1,7 +1,11 @@
 import React, { useEffect, useState } from "react";
-import { StatusBar } from "react-native";
+import { AppState, Platform, StatusBar } from "react-native";
 import { NavigationContainer } from "@react-navigation/native";
-import { QueryClientProvider, useQueryClient } from "@tanstack/react-query";
+import {
+  focusManager,
+  QueryClientProvider,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ThemeProvider, useTheme } from "../shared/theme/ThemeContext";
 import { AuthProvider, useAuth } from "../features/auth/AuthContext";
@@ -15,6 +19,11 @@ import {
   marketplaceDealsQueryOptions,
   marketplacePropertiesQueryOptions,
 } from "../features/properties/marketplaceQueries";
+import { NotificationLifecycle } from "../features/notifications/NotificationLifecycle";
+import {
+  handleNavigationReady,
+  navigationRef,
+} from "./navigation/navigationRef";
 
 const AppStatusBar = ({ isSplash = false }: { isSplash?: boolean }) => {
   const { colors, theme } = useTheme();
@@ -109,6 +118,7 @@ const StartupGate = () => {
 
   return (
     <>
+      <NotificationLifecycle />
       <ThemedNavigation />
       <AppStatusBar />
     </>
@@ -116,13 +126,27 @@ const StartupGate = () => {
 };
 
 const App = () => {
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+
+    const subscription = AppState.addEventListener("change", (state) => {
+      focusManager.setFocused(state === "active");
+    });
+
+    return () => subscription.remove();
+  }, []);
+
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
         <AuthProvider>
           <SavedPropertiesProvider>
             <SafeAreaProvider>
-              <NavigationContainer>
+              <NavigationContainer
+                ref={navigationRef}
+                onReady={handleNavigationReady}
+                onStateChange={handleNavigationReady}
+              >
                 <StartupGate />
               </NavigationContainer>
             </SafeAreaProvider>

@@ -8,9 +8,15 @@ export type RootStackParamList = {
   Account: undefined;
   "General settings": undefined;
   "User Guide": undefined;
+  Subscription: undefined;
   "Terms-and-Conditions": undefined;
   History: undefined;
+  Feedback: undefined;
   "Customer Care": undefined;
+  "Support Cases": undefined;
+  "Support Case Details": { caseId: string };
+  Notifications: undefined;
+  NotificationDetails: { notificationId: string };
   "Lister Profile": { userId: string };
   "Payment Method": undefined;
   "Add Card": undefined;
@@ -22,6 +28,7 @@ export type RootStackParamList = {
     participantName: string;
     participantAvatar: string;
     initialMessages: any[];
+    conversationType?: "property" | "support" | "admin_direct";
   };
 };
 

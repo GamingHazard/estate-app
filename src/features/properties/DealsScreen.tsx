@@ -15,7 +15,14 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import { useIsFocused, useNavigation } from "@react-navigation/native";
+import {
+  CompositeNavigationProp,
+  RouteProp,
+  useIsFocused,
+  useNavigation,
+  useRoute,
+} from "@react-navigation/native";
+import type { BottomTabNavigationProp } from "@react-navigation/bottom-tabs";
 import { useQuery } from "@tanstack/react-query";
 import {
   Deal,
@@ -25,13 +32,17 @@ import {
 import { getPropertyDisplayLocation } from "../../data/property";
 import { getErrorMessage } from "../../shared/queryClient";
 import { NavigationProp } from "../../shared/types";
+import type { RootStackParamList as NavigationRouteParamList } from "../../shared/types/navigation";
 import { useTheme } from "../../shared/theme/ThemeContext";
 import { marketplaceDealsQueryOptions } from "./marketplaceQueries";
-
-const NO_IMAGE =
-  "https://upload.wikimedia.org/wikipedia/commons/thumb/6/65/No-Image-Placeholder.svg/624px-No-Image-Placeholder.svg.png";
+import { getPropertyImageSource } from "../../shared/utils/propertyImages";
 const DEAL_FILTERS = ["All", "Rent", "Sale"] as const;
 type DealFilter = (typeof DEAL_FILTERS)[number];
+type DealsTabParamList = { Deals: { dealId?: string } | undefined };
+type DealsNavigationProp = CompositeNavigationProp<
+  BottomTabNavigationProp<DealsTabParamList, "Deals">,
+  NavigationProp
+>;
 
 const getDealPriceLabel = (deal: Deal) => {
   const price = formatDealMoney(
@@ -72,7 +83,8 @@ const getEndDateLabel = (endsAt?: string | null) => {
 
 const DealsScreen = () => {
   const { colors } = useTheme();
-  const navigation = useNavigation<NavigationProp>();
+  const navigation = useNavigation<DealsNavigationProp>();
+  const route = useRoute<RouteProp<NavigationRouteParamList, "Deals">>();
   const isFocused = useIsFocused();
   const { width } = useWindowDimensions();
   const [filter, setFilter] = useState<DealFilter>("All");
@@ -83,6 +95,33 @@ const DealsScreen = () => {
 
   const dealsQuery = useQuery(marketplaceDealsQueryOptions());
   const deals = dealsQuery.data?.deals ?? [];
+  const requestedDealId = route.params?.dealId;
+
+  useEffect(() => {
+    if (
+      !requestedDealId ||
+      dealsQuery.isLoading ||
+      dealsQuery.isFetching ||
+      dealsQuery.isError
+    ) {
+      return;
+    }
+    const deal = deals.find((item) => item.id === requestedDealId);
+    navigation.setParams({ dealId: undefined });
+    if (deal?.property) {
+      navigation.navigate("PropertyDetails", {
+        property: deal.property,
+        deal,
+      });
+    }
+  }, [
+    deals,
+    dealsQuery.isError,
+    dealsQuery.isFetching,
+    dealsQuery.isLoading,
+    navigation,
+    requestedDealId,
+  ]);
 
   const featuredDeals = useMemo(
     () =>
@@ -169,7 +208,7 @@ const DealsScreen = () => {
           style={styles.heroCard}
         >
           <Image
-            source={{ uri: item.property?.images?.[0]?.url || NO_IMAGE }}
+            source={getPropertyImageSource(item.property?.images?.[0]?.url)}
             style={StyleSheet.absoluteFill}
             resizeMode="cover"
           />
@@ -228,7 +267,7 @@ const DealsScreen = () => {
         ]}
       >
         <Image
-          source={{ uri: item.property?.images?.[0]?.url || NO_IMAGE }}
+          source={getPropertyImageSource(item.property?.images?.[0]?.url)}
           style={styles.dealImage}
           resizeMode="cover"
         />

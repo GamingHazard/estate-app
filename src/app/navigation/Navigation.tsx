@@ -19,12 +19,15 @@ import DealsScreen from "../../features/properties/DealsScreen";
 import SavedScreen from "../../features/properties/SavedScreen";
 import MessagesScreen from "../../features/messaging/MessagesScreen";
 import SettingsScreen from "../../features/settings/SettingsScreen";
+import FeedbackScreen from "../../features/feedback/FeedbackScreen";
 import AccountScreen from "../../features/auth/screens/Account";
 import GeneralSettings from "../../features/settings/ApplicationSettings";
 import UserManual from "../../features/settings/UserManual";
 import TermsAndConditions from "../../features/settings/Terms&Conditions";
 import History from "../../features/settings/History";
 import CustomerCare from "../../features/settings/CustomerCare";
+import SupportCasesScreen from "../../features/support/SupportCasesScreen";
+import SupportCaseDetailsScreen from "../../features/support/SupportCaseDetailsScreen";
 import PropertyDetailsScreen from "../../features/properties/PropertyDetailsScreen";
 import { Dashboard } from "../../features/admin/screens/Dashboard";
 import { PropertiesManagement } from "../../features/admin/screens/PropertiesManagement";
@@ -38,6 +41,7 @@ import { Analytics } from "../../features/admin/screens/Analytics";
 import { AdminManual } from "../../features/admin/screens/AdminManual";
 import DealsManagement from "../../features/admin/screens/DealsManagement";
 import { ReviewsManagement } from "../../features/admin/screens/ReviewsManagement";
+import { SubscriptionScreen } from "../../features/subscriptions/SubscriptionScreen";
 
 import { RootStackParamList } from "../../shared/types";
 import { useInternetConnection } from "../../shared/hooks/useInternetConnection";
@@ -206,6 +210,10 @@ const AdminNavigator = () => {
       >
         <AdminStack.Screen name="Dashboard" component={Dashboard} />
         <AdminStack.Screen
+          name="Subscription"
+          component={SubscriptionScreen}
+        />
+        <AdminStack.Screen
           name="PropertiesManagement"
           component={PropertiesManagement}
         />
@@ -286,11 +294,41 @@ const Navigation = () => {
         <Stack.Screen name="General settings" component={GeneralSettings} />
         <Stack.Screen name="User Guide" component={UserManual} />
         <Stack.Screen
+          name="Subscription"
+          component={SubscriptionScreen}
+          options={{ headerShown: false }}
+        />
+        <Stack.Screen
           name="Terms-and-Conditions"
           component={TermsAndConditions}
         />
         <Stack.Screen name="History" component={History} />
+        <Stack.Screen
+          name="Feedback"
+          component={FeedbackScreen}
+          options={{ title: "Feedback" }}
+        />
+        <Stack.Screen
+          name="Notifications"
+          component={AdminNotifications}
+          options={{ title: "Notifications" }}
+        />
+        <Stack.Screen
+          name="NotificationDetails"
+          component={AdminNotificationDetails}
+          options={{ title: "Notification details" }}
+        />
         <Stack.Screen name="Customer Care" component={CustomerCare} />
+        <Stack.Screen
+          name="Support Cases"
+          component={SupportCasesScreen}
+          options={{ title: "My Support Requests" }}
+        />
+        <Stack.Screen
+          name="Support Case Details"
+          component={SupportCaseDetailsScreen}
+          options={{ title: "Support Request" }}
+        />
         <Stack.Screen name="Lister Profile" component={ListerProfileScreen} />
         <Stack.Screen name="Payment Method" component={PaymentMethodScreen} />
         <Stack.Screen name="Add Card" component={AddCardScreen} />

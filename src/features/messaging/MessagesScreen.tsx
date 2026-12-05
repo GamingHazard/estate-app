@@ -149,12 +149,14 @@ const MessagesScreen = ({ navigation }: any) => {
     const participant =
       item.participants.find((candidate) => String(candidate._id) !== String(user?.id)) ||
       item.participants[0];
-    const sender = item.type === "support"
-      ? "Estate support"
+    const sender = item.type === "admin_direct"
+      ? "Estate Team"
+      : item.type === "support"
+        ? "Estate support"
       : [participant?.firstName, participant?.lastName]
           .filter(Boolean)
           .join(" ") || "Property owner";
-    const avatar = participant?.avatar?.url || "";
+    const avatar = item.type === "admin_direct" ? "" : participant?.avatar?.url || "";
     const preview = item.lastMessage?.deleted
       ? "This message was deleted."
       : item.lastMessage?.text ||
@@ -210,6 +212,7 @@ const MessagesScreen = ({ navigation }: any) => {
               participantName: sender,
               participantAvatar: avatar,
               initialMessages: [],
+              conversationType: item.type,
             });
           })
           .catch((error) => {
@@ -223,7 +226,7 @@ const MessagesScreen = ({ navigation }: any) => {
       ) : (
         <View style={[styles.avatar, styles.avatarPlaceholder, { backgroundColor: colors.border }]}>
           <Ionicons
-            name={item.type === "support" ? "help-circle-outline" : "person-outline"}
+            name={item.type === "admin_direct" ? "megaphone-outline" : item.type === "support" ? "help-circle-outline" : "person-outline"}
             size={24}
             color={colors.textMuted}
           />
@@ -231,7 +234,7 @@ const MessagesScreen = ({ navigation }: any) => {
       )}
       <View style={styles.messageContent}>
         <Text style={[styles.sender, { color: colors.text }]}>
-          {sender}
+          {sender}{item.type === "admin_direct" ? " · Read only" : ""}
         </Text>
         <Text
           style={[styles.messageText, { color: colors.textMuted }]}

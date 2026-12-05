@@ -406,6 +406,56 @@ const SettingsScreen = ({ navigation }: { navigation: any }) => {
           />
         </TouchableOpacity>
 
+        <TouchableOpacity
+          style={[styles.btns, { backgroundColor: colors.card }]}
+          onPress={() => {
+            if (!user) {
+              openAuth();
+              return;
+            }
+            navigation.navigate("Notifications");
+          }}
+          accessibilityRole="button"
+        >
+          <Ionicons
+            name="notifications-outline"
+            size={24}
+            color={colors.text}
+            style={styles.buttonIcon}
+          />
+          <Text style={[styles.buttonText, { color: colors.text }]}>
+            Notification inbox
+          </Text>
+          <Ionicons
+            name="chevron-forward"
+            size={24}
+            color={colors.text}
+            style={styles.buttonIcon}
+          />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.btns, { backgroundColor: colors.card }]}
+          onPress={() => navigation.navigate("Feedback")}
+          accessibilityRole="button"
+        >
+          <Ionicons
+            name="chatbox-ellipses-outline"
+            size={24}
+            color={colors.text}
+            style={styles.buttonIcon}
+          />
+          <Text style={[styles.buttonText, { color: colors.text }]}>
+            Share feedback
+          </Text>
+          <Ionicons
+            name="chevron-forward"
+            size={24}
+            color={colors.text}
+            style={styles.buttonIcon}
+          />
+        </TouchableOpacity>
+
         {/* Customer Care Btn */}
         <TouchableOpacity
           style={[styles.btns, { backgroundColor: colors.card }]}
@@ -441,6 +491,29 @@ const SettingsScreen = ({ navigation }: { navigation: any }) => {
           />
           <Text style={[styles.buttonText, { color: colors.text }]}>
             History
+          </Text>
+          <Ionicons
+            name="chevron-forward"
+            size={24}
+            color={colors.text}
+            style={styles.buttonIcon}
+          />
+        </TouchableOpacity>
+
+        {/* Subscription Plans Btn */}
+        <TouchableOpacity
+          style={[styles.btns, { backgroundColor: colors.card }]}
+          onPress={() => navigation.navigate("Subscription")}
+          accessibilityRole="button"
+        >
+          <Ionicons
+            name="card-outline"
+            size={24}
+            color={colors.text}
+            style={styles.buttonIcon}
+          />
+          <Text style={[styles.buttonText, { color: colors.text }]}>
+            Subscription Plans
           </Text>
           <Ionicons
             name="chevron-forward"

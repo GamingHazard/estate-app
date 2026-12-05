@@ -11,11 +11,13 @@ import {
 import { useTheme } from "../../shared/theme/ThemeContext";
 import {
   formatPropertyPrice,
+  getPrimaryPropertyImage,
   getPropertyDisplayLocation,
 } from "../../data/property";
 import { useNavigation } from "@react-navigation/native";
 import { NavigationProp } from "../../shared/types";
 import { useSavedProperties } from "./SavedPropertiesContext";
+import { getPropertyImageSource } from "../../shared/utils/propertyImages";
 
 const SavedScreen = () => {
   const { colors } = useTheme();
@@ -27,9 +29,6 @@ const SavedScreen = () => {
     reloadSavedProperties,
   } = useSavedProperties();
 
-  const noImage =
-    "https://upload.wikimedia.org/wikipedia/commons/thumb/6/65/No-Image-Placeholder.svg/624px-No-Image-Placeholder.svg.png";
-
   return (
     <ScrollView style={[styles.container, { backgroundColor: colors.background }]}>
       <View style={styles.header}>
@@ -39,11 +38,11 @@ const SavedScreen = () => {
       </View>
 
       <View style={styles.content}>
-        {isLoading ? (
+        {isLoading && savedProperties.length === 0 ? (
           <View style={styles.emptyContainer}>
             <ActivityIndicator size="large" color={colors.primary} />
           </View>
-        ) : loadError ? (
+        ) : loadError && savedProperties.length === 0 ? (
           <View style={styles.emptyContainer}>
             <Text style={[styles.emptyText, { color: colors.textMuted }]}>
               Unable to load saved properties.
@@ -58,35 +57,46 @@ const SavedScreen = () => {
             </TouchableOpacity>
           </View>
         ) : savedProperties.length > 0 ? (
-          savedProperties.map((property) => (
-            <TouchableOpacity
-              key={property.id}
-              style={[styles.card, { backgroundColor: colors.card }]}
-              onPress={() => navigation.navigate("PropertyDetails", { property })}
-            >
-              <Image
-                source={{ uri: property.images[0]?.url || noImage }}
-                style={styles.cardImage}
-              />
-              <View style={styles.cardContent}>
-                <Text
-                  style={[styles.cardTitle, { color: colors.text }]}
-                  numberOfLines={2}
-                >
-                  {property.name}
-                </Text>
-                <Text
-                  style={[styles.cardLocation, { color: colors.textMuted }]}
-                  numberOfLines={2}
-                >
-                  {getPropertyDisplayLocation(property)}
-                </Text>
-                <Text style={[styles.cardPrice, { color: colors.primary }]}>
-                  {formatPropertyPrice(property.pricePerUnit)} / unit
-                </Text>
-              </View>
-            </TouchableOpacity>
-          ))
+          <>
+            {loadError ? (
+              <Text style={[styles.emptySubText, { color: colors.textMuted }]}>
+                Saved properties may be out of date. {loadError}
+              </Text>
+            ) : null}
+            {savedProperties.map((property) => (
+              <TouchableOpacity
+                key={property.id}
+                style={[styles.card, { backgroundColor: colors.card }]}
+                onPress={() =>
+                  navigation.navigate("PropertyDetails", { property })
+                }
+              >
+                <Image
+                  source={getPropertyImageSource(
+                    getPrimaryPropertyImage(property)?.url,
+                  )}
+                  style={styles.cardImage}
+                />
+                <View style={styles.cardContent}>
+                  <Text
+                    style={[styles.cardTitle, { color: colors.text }]}
+                    numberOfLines={2}
+                  >
+                    {property.name}
+                  </Text>
+                  <Text
+                    style={[styles.cardLocation, { color: colors.textMuted }]}
+                    numberOfLines={2}
+                  >
+                    {getPropertyDisplayLocation(property)}
+                  </Text>
+                  <Text style={[styles.cardPrice, { color: colors.primary }]}>
+                    {formatPropertyPrice(property.pricePerUnit)} / unit
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            ))}
+          </>
         ) : (
           <View style={styles.emptyContainer}>
             <Text style={[styles.emptyText, { color: colors.textMuted }]}>

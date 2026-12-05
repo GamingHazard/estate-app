@@ -131,11 +131,12 @@ export async function apiRequest(
   method: string,
   url: string,
   data?: unknown,
+  options?: { headers?: Record<string, string> },
 ): Promise<Response> {
   checkRateLimit();
 
   const token = await AsyncStorage.getItem("authToken");
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...options?.headers };
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }

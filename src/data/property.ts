@@ -15,6 +15,7 @@ export type ApiPropertySpecification = {
 
 export type ApiPropertyUnit = {
   _id?: string;
+  floor?: string;
   unitNumber: string;
   rent: number;
   unitType: string;
@@ -22,6 +23,10 @@ export type ApiPropertyUnit = {
   price?: number;
   currency?: string;
   billingPeriod?: BillingPeriod;
+  occupancyStatus?: OccupancyStatus;
+  availabilityStatus?: UnitAvailabilityStatus;
+  isArchived?: boolean;
+  archivedAt?: string | null;
   isAvailable?: boolean;
   specifications?: ApiPropertySpecification[];
   images?: ApiPropertyImage[];
@@ -30,6 +35,9 @@ export type ApiPropertyUnit = {
 export type ListingPurpose = "rent" | "sale";
 export type ListingStatus = "draft" | "published" | "paused" | "closed";
 export type BillingPeriod = "weekly" | "monthly" | "yearly" | "one-time";
+export type OccupancyStatus = "unknown" | "vacant" | "occupied";
+export type UnitAvailabilityStatus = "available" | "unavailable";
+export type PropertyUnitCounts = { total: number; available: number };
 
 export type ApiPropertyListing = {
   _id?: string;
@@ -71,12 +79,14 @@ export type ApiProperty = {
   propertyType: string;
   description: string;
   images?: ApiPropertyImage[];
+  primaryImagePublicId?: string;
   features?: string[];
   specifications?: ApiPropertySpecification[];
   location: { lat: number; lng: number };
   policies?: ApiPropertyPolicies;
   serviceFee?: number;
   units_available?: number;
+  unitCounts?: Partial<Record<ListingPurpose, PropertyUnitCounts>>;
   customizeUnits?: boolean;
   units?: ApiPropertyUnit[];
   listings?: ApiPropertyListing[];
@@ -107,6 +117,7 @@ export type PropertySpecification = {
 export type PropertyUnit = {
   id?: string;
   propertyId?: string;
+  floor?: string;
   unitNumber: string;
   rent: number;
   unitType: string;
@@ -114,6 +125,10 @@ export type PropertyUnit = {
   price?: number;
   currency?: string;
   billingPeriod?: BillingPeriod;
+  occupancyStatus: OccupancyStatus;
+  availabilityStatus: UnitAvailabilityStatus;
+  isArchived: boolean;
+  archivedAt?: string | null;
   isAvailable: boolean;
   specifications: PropertySpecification[];
   images: PropertyImage[];
@@ -149,12 +164,14 @@ export type Property = {
   propertyType: string;
   description: string;
   images: PropertyImage[];
+  primaryImagePublicId?: string;
   features: string[];
   specifications: PropertySpecification[];
   location: { lat: number; lng: number };
   policies?: PropertyPolicies;
   serviceFee?: number;
   unitsAvailable: number;
+  unitCounts?: Partial<Record<ListingPurpose, PropertyUnitCounts>>;
   customizeUnits: boolean;
   units: PropertyUnit[];
   listings: PropertyListing[];
@@ -205,6 +222,7 @@ const mapSpecification = (
 const mapUnit = (unit: ApiPropertyUnit): PropertyUnit => ({
   id: unit._id,
   propertyId: undefined,
+  floor: unit.floor ?? "",
   unitNumber: unit.unitNumber,
   rent: Number(unit.rent),
   unitType: unit.unitType,
@@ -212,7 +230,15 @@ const mapUnit = (unit: ApiPropertyUnit): PropertyUnit => ({
   price: unit.price,
   currency: unit.currency,
   billingPeriod: unit.billingPeriod,
-  isAvailable: unit.isAvailable ?? true,
+  occupancyStatus: unit.occupancyStatus ?? "unknown",
+  availabilityStatus:
+    unit.availabilityStatus ??
+    (unit.isAvailable === false ? "unavailable" : "available"),
+  isArchived: unit.isArchived === true || Boolean(unit.archivedAt),
+  archivedAt: unit.archivedAt ?? null,
+  isAvailable:
+    unit.isAvailable ??
+    ((unit.availabilityStatus ?? "available") === "available"),
   specifications: (unit.specifications ?? []).map(mapSpecification),
   images: (unit.images ?? []).map(mapImage),
 });
@@ -236,6 +262,11 @@ const mapProperty = (property: ApiProperty): Property => {
       listing.updatedAt ?? property.updatedAt ?? new Date(0).toISOString(),
   }));
 
+  const unitCounts = property.unitCounts;
+  const primaryPurpose =
+    listings.find((listing) => listing.status === "published")?.purpose ??
+    listings[0]?.purpose;
+
   return {
   id: property._id,
   name: property.name,
@@ -250,12 +281,17 @@ const mapProperty = (property: ApiProperty): Property => {
   propertyType: property.propertyType,
   description: property.description,
   images: (property.images ?? []).map(mapImage),
+  primaryImagePublicId: property.primaryImagePublicId,
   features: property.features ?? [],
   specifications: (property.specifications ?? []).map(mapSpecification),
   location: property.location,
   policies: property.policies,
   serviceFee: property.serviceFee,
-  unitsAvailable: property.units_available ?? 0,
+  unitsAvailable:
+    (primaryPurpose && unitCounts?.[primaryPurpose]?.available) ??
+    property.units_available ??
+    0,
+  unitCounts,
   customizeUnits: property.customizeUnits ?? false,
   units: (property.units ?? []).map(mapUnit),
   listings,
@@ -268,6 +304,73 @@ const mapProperty = (property: ApiProperty): Property => {
   updatedAt: property.updatedAt,
   };
 };
+
+export function getUnitAvailabilityCounts(
+  units: PropertyUnit[],
+  purpose: ListingPurpose,
+): PropertyUnitCounts {
+  const activeUnits = units.filter(
+    (unit) => unit.isArchived !== true && !unit.archivedAt,
+  );
+  return {
+    total: activeUnits.length,
+    available: activeUnits.filter(
+      (unit) =>
+        (unit.availabilityStatus ??
+          (unit.isAvailable === false ? "unavailable" : "available")) ===
+          "available" &&
+        (purpose === "sale" ||
+          (unit.occupancyStatus ?? "unknown") !== "occupied"),
+    ).length,
+  };
+}
+
+export function getPublicUnits(
+  units: PropertyUnit[],
+  purpose: ListingPurpose,
+): PropertyUnit[] {
+  return units.filter(
+    (unit) =>
+      unit.isArchived !== true &&
+      !unit.archivedAt &&
+      (unit.availabilityStatus ??
+        (unit.isAvailable === false ? "unavailable" : "available")) ===
+        "available" &&
+      (purpose === "sale" ||
+        (unit.occupancyStatus ?? "unknown") !== "occupied"),
+  );
+}
+
+export function matchesUnitNumberFilter(
+  unitNumber: string,
+  filter: string,
+): boolean {
+  const query = filter.trim();
+  if (!query) return true;
+
+  const numericUnitNumber = unitNumber.match(/(\d+)$/)?.[1];
+  return query.split(",").some((rawToken) => {
+    const token = rawToken.trim();
+    if (!token) return false;
+    const range = token.match(/^(\d+)\s*-\s*(\d+)$/);
+    if (range) {
+      const start = Number(range[1]);
+      const end = Number(range[2]);
+      const numericValue = Number(numericUnitNumber);
+      return (
+        Number.isFinite(numericValue) &&
+        end >= start &&
+        numericValue >= start &&
+        numericValue <= end
+      );
+    }
+
+    return (
+      unitNumber.toLowerCase() === token.toLowerCase() ||
+      numericUnitNumber === token
+    );
+  });
+}
 
 export function parsePropertyListResponse(
   value: unknown,
@@ -291,6 +394,18 @@ export function getPropertyDisplayLocation(property: Property): string {
     .filter(Boolean)
     .filter((value, index, values) => values.indexOf(value) === index)
     .join(", ");
+}
+
+export function getPrimaryPropertyImage(
+  property: Pick<Property, "images" | "primaryImagePublicId">,
+): PropertyImage | undefined {
+  const primaryImage = property.primaryImagePublicId
+    ? property.images.find(
+        (image) => image.publicId === property.primaryImagePublicId,
+      )
+    : undefined;
+
+  return primaryImage ?? property.images[0];
 }
 
 export function getSpecificationValue(

@@ -10,21 +10,40 @@ import {
 import { MaterialIcons } from "@expo/vector-icons";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import { useTheme } from "../../../shared/theme/ThemeContext";
-import { useAdminNotifications } from "../../../shared/hooks/useAdminNotifications";
-import { useProperties } from "../../properties/useProperties";
+import { useNotifications } from "../../../shared/hooks/useNotifications";
+import {
+  useManagedProperties,
+  useProperties,
+} from "../../properties/useProperties";
 import { adminPropertyStore } from "../../../data/adminPropertyStore";
+import { getErrorMessage } from "../../../shared/queryClient";
+import { useAuth } from "../../auth/AuthContext";
 
 export function AdminNotificationDetails() {
   const { colors } = useTheme();
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
-  const { getById, markAsRead, remove } = useAdminNotifications();
+  const { user } = useAuth();
+  const {
+    getById,
+    markAsRead,
+    remove,
+    isLoading,
+    isError,
+    error,
+  } = useNotifications();
   const notification = getById(route.params?.notificationId);
   const { data: properties = [] } = useProperties();
+  const { data: managedProperties = [] } = useManagedProperties();
 
   useEffect(() => {
-    if (notification && !notification.read) {
-      markAsRead(notification.id);
+    if (notification && !notification.isRead) {
+      void markAsRead(notification.id).catch((markError) => {
+        Alert.alert(
+          "Unable to update notification",
+          getErrorMessage(markError),
+        );
+      });
     }
   }, [notification, markAsRead]);
 
@@ -87,21 +106,25 @@ export function AdminNotificationDetails() {
         <View style={styles.card}>
           <Text style={styles.title}>Notification unavailable</Text>
           <Text style={styles.meta}>
-            This notification may have been deleted or is no longer available.
+            {isLoading
+              ? "Loading notification..."
+              : isError
+                ? getErrorMessage(error, "Unable to load this notification.")
+                : "This notification may have been deleted or is no longer available."}
           </Text>
         </View>
       </View>
     );
   }
 
-  const iconName =
-    notification.type === "review"
-      ? "rate-review"
-      : notification.type === "maintenance"
-        ? "build"
-        : notification.type === "message"
-          ? "mail"
-          : "info-outline";
+  const iconName = notification.category.includes("review")
+    ? "rate-review"
+    : notification.category.includes("message") ||
+        notification.category.includes("support")
+      ? "mail"
+      : notification.category.includes("property")
+        ? "home"
+        : "info-outline";
 
   const deleteNotification = () => {
     Alert.alert("Delete notification", "Delete this notification?", [
@@ -109,22 +132,106 @@ export function AdminNotificationDetails() {
       {
         text: "Delete",
         style: "destructive",
-        onPress: () => {
-          remove(notification.id);
-          navigation.goBack();
-        },
+        onPress: () =>
+          void remove(notification.id)
+            .then(() => navigation.goBack())
+            .catch((deleteError) =>
+              Alert.alert(
+                "Unable to delete notification",
+                getErrorMessage(deleteError),
+              ),
+            ),
       },
     ]);
   };
 
-  const relatedApiProperty = notification?.relatedPropertyId
-    ? properties.find(
-        (property) => property.id === notification.relatedPropertyId,
+  const relatedPropertyId =
+    typeof notification.data.propertyId === "string"
+      ? notification.data.propertyId
+      : typeof notification.data.relatedPropertyId === "string"
+        ? notification.data.relatedPropertyId
+        : undefined;
+  const relatedApiProperty = relatedPropertyId
+    ? [...properties, ...managedProperties].find(
+        (property) => property.id === relatedPropertyId,
       )
     : undefined;
-  const relatedLocalProperty = notification?.relatedPropertyId
-    ? adminPropertyStore.getById(notification.relatedPropertyId)
+  const relatedLocalProperty = relatedPropertyId
+    ? adminPropertyStore.getById(relatedPropertyId)
     : undefined;
+  const conversationId =
+    typeof notification.data.conversationId === "string"
+      ? notification.data.conversationId
+      : undefined;
+  const dealId =
+    typeof notification.data.dealId === "string"
+      ? notification.data.dealId
+      : undefined;
+  const isDealNotification =
+    Boolean(dealId) ||
+    notification.category.toLowerCase().includes("deal") ||
+    notification.eventType.toLowerCase().includes("deal");
+  const canOpenProperty =
+    Boolean(relatedPropertyId) &&
+    (user?.role === "admin" ||
+      Boolean(relatedApiProperty) ||
+      Boolean(relatedLocalProperty));
+
+  const openProperty = () => {
+    if (!relatedPropertyId) return;
+    if (user?.role === "admin") {
+      const params = {
+        propertyId: relatedPropertyId,
+        propertySource: "server-marketplace",
+      };
+      if (route.name === "NotificationDetails") {
+        navigation.navigate("MainTabs", {
+          screen: "Admin",
+          params: {
+            screen: "AdminPropertyDetails",
+            params,
+          },
+        });
+      } else {
+        navigation.navigate("AdminPropertyDetails", params);
+      }
+      return;
+    }
+
+    if (relatedApiProperty) {
+      navigation.navigate("PropertyDetails", {
+        property: relatedApiProperty,
+      });
+    } else if (relatedLocalProperty) {
+      navigation.navigate("AdminPropertyDetails", {
+        propertyId: relatedLocalProperty.id,
+      });
+    }
+  };
+
+  const openConversation = () => {
+    if (user?.role === "user" && conversationId) {
+      navigation.navigate("Chat Room", {
+        conversationId,
+        participantName: notification.category.includes("support")
+          ? "Customer care"
+          : "Property contact",
+        participantAvatar: "",
+        initialMessages: [],
+      });
+      return;
+    }
+
+    if (route.name === "NotificationDetails") {
+      navigation.navigate("MainTabs", {
+        screen: "Admin",
+        params: { screen: "AdminMessages" },
+      });
+      return;
+    }
+
+    navigation.navigate("AdminMessages");
+  };
 
   return (
     <ScrollView style={styles.container}>
@@ -136,38 +243,40 @@ export function AdminNotificationDetails() {
           <Text style={styles.title}>{notification.title}</Text>
         </View>
         <Text style={styles.label}>Notification</Text>
-        <Text style={styles.message}>{notification.message}</Text>
+        <Text style={styles.message}>{notification.body}</Text>
         <Text style={styles.meta}>
           {new Date(notification.createdAt).toLocaleString()}
         </Text>
         <Text style={styles.meta}>
-          Type: {notification.type} | Severity: {notification.severity}
+          Category: {notification.category}
         </Text>
-        {relatedApiProperty && (
+        {canOpenProperty && (
           <Pressable
             style={styles.action}
-            onPress={() =>
-              navigation.navigate("PropertyDetails", {
-                property: relatedApiProperty,
-              })
-            }
+            onPress={openProperty}
           >
             <Text style={styles.actionText}>
               {notification.actionLabel || "Open related property"}
             </Text>
           </Pressable>
         )}
-        {relatedLocalProperty && (
+        {conversationId && (
+          <Pressable style={styles.action} onPress={openConversation}>
+            <Text style={styles.actionText}>Open conversation</Text>
+          </Pressable>
+        )}
+        {isDealNotification && (
           <Pressable
             style={styles.action}
             onPress={() =>
-              navigation.navigate("AdminPropertyDetails", {
-                propertyId: relatedLocalProperty.id,
+              navigation.navigate("MainTabs", {
+                screen: "Deals",
+                params: { dealId },
               })
             }
           >
             <Text style={styles.actionText}>
-              {notification.actionLabel || "Open related property"}
+              {dealId ? "View deal" : "View deals"}
             </Text>
           </Pressable>
         )}

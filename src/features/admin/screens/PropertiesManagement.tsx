@@ -20,6 +20,7 @@ import {
   adminPropertyStore,
 } from "../../../data/adminPropertyStore";
 import {
+  getPrimaryPropertyImage,
   getListingPriceLabel,
   getPropertyDisplayLocation,
   MarketplacePropertyRecord,
@@ -29,6 +30,7 @@ import { MarketplacePropertyCreation } from "./MarketplacePropertyCreation";
 import { useManagedProperties } from "../../properties/useProperties";
 import { getErrorMessage } from "../../../shared/queryClient";
 import { useAuth } from "../../auth/AuthContext";
+import { getPropertyImageSource } from "../../../shared/utils/propertyImages";
 
 type NavigationProp = StackNavigationProp<RootStackParamList>;
 type ManagementProperty =
@@ -273,6 +275,13 @@ export function PropertiesManagement() {
       property.source === "marketplace" ||
       property.source === "server-marketplace";
     const details = property.property;
+    const primaryImage =
+      property.source === "local"
+        ? property.property.images.find(
+            (image) =>
+              image.public_id === property.property.primaryImagePublicId,
+          ) ?? details.images[0]
+        : getPrimaryPropertyImage(details);
     const location =
       isMarketplaceProperty
         ? getPropertyDisplayLocation(property.property)
@@ -304,7 +313,7 @@ export function PropertiesManagement() {
           accessibilityLabel={`View details for ${details.name}`}
         >
           <Image
-            source={details.images[0]?.url ? { uri: details.images[0].url } : undefined}
+            source={getPropertyImageSource(primaryImage?.url)}
             style={styles.propertyImage}
           />
           <View style={styles.propertyInfo}>

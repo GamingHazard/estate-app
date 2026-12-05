@@ -23,6 +23,7 @@ type StatusFilter = "all" | ReviewStatus;
 
 type ManagedReview = {
   id: string;
+  reviewType: "owner" | "property";
   reviewerId: string;
   reviewedUserId: string;
   propertyId: string | null;
@@ -95,7 +96,7 @@ export function ReviewsManagement() {
       if (!normalizedSearch) return true;
       return [
         displayName(review.reviewer),
-        displayName(review.reviewedUser),
+        review.reviewType === "owner" ? displayName(review.reviewedUser) : "",
         review.reviewedUser?.role,
         review.property?.name,
         review.comment,
@@ -131,7 +132,9 @@ export function ReviewsManagement() {
     }
     setPendingAction(status);
     try {
-      await apiRequest("PATCH", `/reviews/${review.id}/moderate`, {
+      const endpoint =
+        review.reviewType === "property" ? "property-reviews" : "reviews";
+      await apiRequest("PATCH", `/${endpoint}/${review.id}/moderate`, {
         status,
         moderationNote: moderationNote.trim(),
       });
@@ -150,7 +153,7 @@ export function ReviewsManagement() {
   const deleteReview = (review: ManagedReview) => {
     Alert.alert(
       "Delete review permanently?",
-      `This will remove the review by ${displayName(review.reviewer)} and recalculate the owner's rating.`,
+      `This will permanently remove the ${review.reviewType} review by ${displayName(review.reviewer)}.`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -159,7 +162,9 @@ export function ReviewsManagement() {
           onPress: async () => {
             setPendingAction("delete");
             try {
-              await apiRequest("DELETE", `/reviews/${review.id}`);
+              const endpoint =
+                review.reviewType === "property" ? "property-reviews" : "reviews";
+              await apiRequest("DELETE", `/${endpoint}/${review.id}`);
               setSelectedReview(null);
               await invalidateReviewData();
             } catch (error) {
@@ -395,9 +400,14 @@ export function ReviewsManagement() {
         {item.comment ? <Text style={styles.comment}>{item.comment}</Text> : null}
         <View style={styles.context}>
           <Text style={styles.contextText}>
-            Owner: {displayName(item.reviewedUser)}
-            {item.reviewedUser?.role ? ` · ${item.reviewedUser.role}` : ""}
+            Type: {item.reviewType === "property" ? "Property review" : "Owner review"}
           </Text>
+          {item.reviewType === "owner" ? (
+            <Text style={styles.contextText}>
+              Owner: {displayName(item.reviewedUser)}
+              {item.reviewedUser?.role ? ` · ${item.reviewedUser.role}` : ""}
+            </Text>
+          ) : null}
           {item.property?.name ? (
             <Text style={styles.contextText}>Property: {item.property.name}</Text>
           ) : null}
@@ -415,7 +425,7 @@ export function ReviewsManagement() {
         <View>
           <Text style={styles.title}>Reviews & Ratings</Text>
           <Text style={styles.subtitle}>
-            Review customer feedback and moderate owner reputation.
+            Review feedback about properties and listers.
           </Text>
         </View>
         <TouchableOpacity style={styles.refreshButton} onPress={() => void refreshReviews()}>
@@ -560,8 +570,12 @@ export function ReviewsManagement() {
                   <Text style={styles.comment}>{displayName(selectedReview.reviewer)}</Text>
                 </View>
                 <View style={styles.detailBlock}>
-                  <Text style={styles.detailLabel}>OWNER / PROPERTY</Text>
-                  <Text style={styles.comment}>{displayName(selectedReview.reviewedUser)}</Text>
+                  <Text style={styles.detailLabel}>
+                    {selectedReview.reviewType === "property" ? "PROPERTY" : "OWNER"}
+                  </Text>
+                  {selectedReview.reviewType === "owner" ? (
+                    <Text style={styles.comment}>{displayName(selectedReview.reviewedUser)}</Text>
+                  ) : null}
                   {selectedReview.property?.name ? (
                     <Text style={styles.meta}>{selectedReview.property.name}</Text>
                   ) : null}

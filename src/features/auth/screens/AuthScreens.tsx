@@ -204,6 +204,7 @@ const LoginForm: React.FC<{ colors: any; onForgotPassword: () => void }> = ({
             focusedInput === "email" && styles.inputFocused,
           ]}
           placeholder="Enter your email, phone, or username"
+          placeholderTextColor={colors.textMuted}
           value={identifier}
           onChangeText={setIdentifier}
           autoCapitalize="none"
@@ -221,6 +222,7 @@ const LoginForm: React.FC<{ colors: any; onForgotPassword: () => void }> = ({
               focusedInput === "password" && styles.inputFocused,
             ]}
             placeholder="Enter your password"
+            placeholderTextColor={colors.textMuted}
             value={password}
             onChangeText={setPassword}
             autoCapitalize="none"
@@ -518,6 +520,7 @@ const RegistrationForm: React.FC<{ colors: any }> = ({ colors }) => {
             focusedInput === "firstName" && styles.inputFocused,
           ]}
           placeholder="Enter your first name"
+          placeholderTextColor={colors.textMuted}
           value={formData.firstName}
           onChangeText={(value) => updateField("firstName", value)}
           onFocus={() => setFocusedInput("firstName")}
@@ -533,6 +536,7 @@ const RegistrationForm: React.FC<{ colors: any }> = ({ colors }) => {
             focusedInput === "lastName" && styles.inputFocused,
           ]}
           placeholder="Enter your last name"
+          placeholderTextColor={colors.textMuted}
           value={formData.lastName}
           onChangeText={(value) => updateField("lastName", value)}
           onFocus={() => setFocusedInput("lastName")}
@@ -650,6 +654,7 @@ const RegistrationForm: React.FC<{ colors: any }> = ({ colors }) => {
               focusedInput === "nin" && styles.inputFocused,
             ]}
             placeholder="Enter your NIN"
+            placeholderTextColor={colors.textMuted}
             value={formData.nin}
             onChangeText={(value) => updateField("nin", value)}
             onFocus={() => setFocusedInput("nin")}
@@ -666,6 +671,7 @@ const RegistrationForm: React.FC<{ colors: any }> = ({ colors }) => {
             focusedInput === "contact" && styles.inputFocused,
           ]}
           placeholder="Enter your phone number"
+          placeholderTextColor={colors.textMuted}
           value={formData.contact}
           onChangeText={(value) => updateField("contact", value)}
           keyboardType="phone-pad"
@@ -682,6 +688,7 @@ const RegistrationForm: React.FC<{ colors: any }> = ({ colors }) => {
             focusedInput === "email" && styles.inputFocused,
           ]}
           placeholder="Enter your email"
+          placeholderTextColor={colors.textMuted}
           value={formData.email}
           onChangeText={(value) => updateField("email", value)}
           keyboardType="email-address"
@@ -700,6 +707,7 @@ const RegistrationForm: React.FC<{ colors: any }> = ({ colors }) => {
               focusedInput === "password" && styles.inputFocused,
             ]}
             placeholder="Create a password"
+            placeholderTextColor={colors.textMuted}
             value={formData.password}
             onChangeText={(value) => updateField("password", value)}
             autoCapitalize="none"
@@ -729,6 +737,7 @@ const RegistrationForm: React.FC<{ colors: any }> = ({ colors }) => {
               focusedInput === "confirmPassword" && styles.inputFocused,
             ]}
             placeholder="Confirm your password"
+            placeholderTextColor={colors.textMuted}
             value={formData.confirmPassword}
             onChangeText={(value) => updateField("confirmPassword", value)}
             autoCapitalize="none"
@@ -887,6 +896,7 @@ const EmailVerificationForm: React.FC<{ colors: any }> = ({ colors }) => {
             focusedInput === "verificationCode" && styles.inputFocused,
           ]}
           placeholder="Enter 6-digit code"
+          placeholderTextColor={colors.textMuted}
           value={verificationCode}
           onChangeText={setVerificationCode}
           keyboardType="number-pad"
@@ -1073,6 +1083,7 @@ const AccountRecoveryForm: React.FC<{
             focusedInput === "email" && styles.inputFocused,
           ]}
           placeholder="Enter your email"
+          placeholderTextColor={colors.textMuted}
           value={email}
           onChangeText={setEmail}
           keyboardType="email-address"
@@ -1120,6 +1131,7 @@ const AccountRecoveryForm: React.FC<{
         <TextInput
           style={[styles.input, focusedInput === "otp" && styles.inputFocused]}
           placeholder="Enter 6-digit code"
+          placeholderTextColor={colors.textMuted}
           value={otpCode}
           onChangeText={setOtpCode}
           keyboardType="number-pad"
@@ -1180,6 +1192,7 @@ const AccountRecoveryForm: React.FC<{
               focusedInput === "newPassword" && styles.inputFocused,
             ]}
             placeholder="Enter new password"
+            placeholderTextColor={colors.textMuted}
             value={password}
             onChangeText={setPassword}
             autoCapitalize="none"
@@ -1209,6 +1222,7 @@ const AccountRecoveryForm: React.FC<{
               focusedInput === "confirmPassword" && styles.inputFocused,
             ]}
             placeholder="Confirm new password"
+            placeholderTextColor={colors.textMuted}
             value={confirmPassword}
             onChangeText={setConfirmPassword}
             autoCapitalize="none"

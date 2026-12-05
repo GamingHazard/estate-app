@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect } from "react";
 import { AuthResult, AuthUser, LoginInput, RegisterInput } from "./authTypes";
 import { apiRequest } from "../../shared/queryClient";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { unregisterNotificationDeviceToken } from "../notifications/notificationsApi";
 
 const USER_STORAGE_KEY = "userProfile";
 const TOKEN_STORAGE_KEY = "authToken";
@@ -176,6 +177,11 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
   const logout = async () => {
     setIsLoading(true);
     try {
+      try {
+        await unregisterNotificationDeviceToken();
+      } catch (error) {
+        console.error("Unable to unregister notification device:", error);
+      }
       await AsyncStorage.removeItem(USER_STORAGE_KEY);
       await AsyncStorage.removeItem(TOKEN_STORAGE_KEY);
       setUser(null);

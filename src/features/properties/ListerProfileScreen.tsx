@@ -24,7 +24,7 @@ import {
 import { useTheme } from "../../shared/theme/ThemeContext";
 import { NavigationProp, RootStackParamList } from "../../shared/types";
 import { useInternetConnection } from "../../shared/hooks/useInternetConnection";
-import { getPublishedListing } from "../../data/property";
+import { getPublishedListing, Property } from "../../data/property";
 import {
   mockListerProfiles,
   PublicListerProfile,
@@ -79,10 +79,12 @@ const ListerProfileScreen = ({ route }: Props) => {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { user: signedInUser, openAuth } = useAuth();
-  const { isSaved, toggleSaved } = useSavedProperties();
+  const { isSaved, isSavePending, toggleSaved } = useSavedProperties();
   const [draftRating, setDraftRating] = React.useState(5);
   const [draftComment, setDraftComment] = React.useState("");
-  const [editingReviewId, setEditingReviewId] = React.useState<string | null>(null);
+  const [editingReviewId, setEditingReviewId] = React.useState<string | null>(
+    null,
+  );
   const [isSubmittingReview, setIsSubmittingReview] = React.useState(false);
   const {
     data: properties = [],
@@ -111,23 +113,21 @@ const ListerProfileScreen = ({ route }: Props) => {
     }),
     enabled: Boolean(userId) && !mockProfile,
   });
-  const {
-    data: reviewResponse,
-    refetch: refetchReviews,
-  } = useQuery({
+  const { data: reviewResponse, refetch: refetchReviews } = useQuery({
     queryKey: ["users", userId, "reviews"],
     queryFn: getQueryFn<ReviewListResponse>({ on401: "returnNull" }),
     enabled: Boolean(userId),
   });
-  const {
-    data: reviewSummaryResponse,
-    refetch: refetchReviewSummary,
-  } = useQuery({
-    queryKey: ["users", userId, "reviews", "summary"],
-    queryFn: getQueryFn<ReviewSummaryResponse>({ on401: "returnNull" }),
-    enabled: Boolean(userId),
-  });
+  const { data: reviewSummaryResponse, refetch: refetchReviewSummary } =
+    useQuery({
+      queryKey: ["users", userId, "reviews", "summary"],
+      queryFn: getQueryFn<ReviewSummaryResponse>({ on401: "returnNull" }),
+      enabled: Boolean(userId),
+    });
   const lister = mockProfile ?? profileResponse?.user;
+  const hasLoadedListerProfile = Boolean(
+    mockProfile || (!profileLoading && !profileError && profileResponse?.user),
+  );
   const listerProperties = properties.filter(
     (property) =>
       property.ownerId === userId &&
@@ -221,12 +221,12 @@ const ListerProfileScreen = ({ route }: Props) => {
     }
   };
 
-  const handleToggleSaved = (propertyId: string) => {
+  const handleToggleSaved = (property: Property) => {
     if (!signedInUser) {
       openAuth();
       return;
     }
-    toggleSaved(propertyId);
+    void toggleSaved(property);
   };
 
   const roleLabel =
@@ -239,7 +239,11 @@ const ListerProfileScreen = ({ route }: Props) => {
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <FlatList
-        data={listerProperties.length > 0 ? [listerProperties] : []}
+        data={
+          hasLoadedListerProfile && listerProperties.length > 0
+            ? [listerProperties]
+            : []
+        }
         keyExtractor={(listings) => listings[0]?.id ?? userId}
         renderItem={({ item: listings }) => (
           <FlatList
@@ -251,10 +255,11 @@ const ListerProfileScreen = ({ route }: Props) => {
                 <PropertyListingCard
                   property={item}
                   saved={isSaved(item.id)}
+                  savePending={isSavePending(item.id)}
                   onPress={() =>
                     navigation.navigate("PropertyDetails", { property: item })
                   }
-                  onToggleSaved={() => handleToggleSaved(item.id)}
+                  onToggleSaved={() => handleToggleSaved(item)}
                 />
               </View>
             )}
@@ -335,10 +340,11 @@ const ListerProfileScreen = ({ route }: Props) => {
                       />
                     )}
                   </View>
-                  <View
-                    style={styles.profileInfo}
-                  >
-                    <Text style={[styles.name, { color: colors.text }]} numberOfLines={2}>
+                  <View style={styles.profileInfo}>
+                    <Text
+                      style={[styles.name, { color: colors.text }]}
+                      numberOfLines={2}
+                    >
                       {lister.firstName} {lister.lastName}
                     </Text>
                     <Text style={[styles.role, { color: colors.primary }]}>
@@ -359,15 +365,30 @@ const ListerProfileScreen = ({ route }: Props) => {
                           <View style={styles.profileStars}>
                             {renderStars(summary.averageRating, 14)}
                           </View>
-                          <Text style={[styles.profileRatingValue, { color: colors.text }]}>
+                          <Text
+                            style={[
+                              styles.profileRatingValue,
+                              { color: colors.text },
+                            ]}
+                          >
                             {summary.averageRating.toFixed(1)}
                           </Text>
-                          <Text style={[styles.profileRatingCount, { color: colors.textMuted }]}>
+                          <Text
+                            style={[
+                              styles.profileRatingCount,
+                              { color: colors.textMuted },
+                            ]}
+                          >
                             ({summary.totalReviews})
                           </Text>
                         </>
                       ) : (
-                        <Text style={[styles.profileRatingCount, { color: colors.textMuted }]}>
+                        <Text
+                          style={[
+                            styles.profileRatingCount,
+                            { color: colors.textMuted },
+                          ]}
+                        >
                           No reviews yet
                         </Text>
                       )}
@@ -400,8 +421,15 @@ const ListerProfileScreen = ({ route }: Props) => {
                         { backgroundColor: colors.card },
                       ]}
                     >
-                      <Text style={[styles.reviewComposerTitle, { color: colors.text }]}>
-                        {editingReviewId ? "Edit your review" : "Leave a review"}
+                      <Text
+                        style={[
+                          styles.reviewComposerTitle,
+                          { color: colors.text },
+                        ]}
+                      >
+                        {editingReviewId
+                          ? "Edit your review"
+                          : "Leave a review"}
                       </Text>
 
                       <View style={styles.starSelector}>
@@ -466,14 +494,18 @@ const ListerProfileScreen = ({ route }: Props) => {
 
                   {reviews.length > 0 ? (
                     reviews.map((review) => {
-                      const isOwnReview = signedInUser?.id === review.reviewerId;
+                      const isOwnReview =
+                        signedInUser?.id === review.reviewerId;
 
                       return (
                         <View
                           key={review.id}
                           style={[
                             styles.reviewCard,
-                            { backgroundColor: colors.card, borderColor: colors.border },
+                            {
+                              backgroundColor: colors.card,
+                              borderColor: colors.border,
+                            },
                           ]}
                         >
                           <View style={styles.reviewHeaderRow}>
@@ -498,13 +530,26 @@ const ListerProfileScreen = ({ route }: Props) => {
                                 </View>
                               )}
                               <View>
-                                <Text style={[styles.reviewAuthor, { color: colors.text }]}>
+                                <Text
+                                  style={[
+                                    styles.reviewAuthor,
+                                    { color: colors.text },
+                                  ]}
+                                >
                                   {review.reviewer
-                                    ? `${review.reviewer.firstName || ""} ${review.reviewer.lastName || ""}`.trim() || "Guest reviewer"
+                                    ? `${review.reviewer.firstName || ""} ${review.reviewer.lastName || ""}`.trim() ||
+                                      "Guest reviewer"
                                     : "Guest reviewer"}
                                 </Text>
-                                <Text style={[styles.reviewDate, { color: colors.textMuted }]}>
-                                  {new Date(review.createdAt).toLocaleDateString()}
+                                <Text
+                                  style={[
+                                    styles.reviewDate,
+                                    { color: colors.textMuted },
+                                  ]}
+                                >
+                                  {new Date(
+                                    review.createdAt,
+                                  ).toLocaleDateString()}
                                 </Text>
                               </View>
                             </View>
@@ -515,21 +560,44 @@ const ListerProfileScreen = ({ route }: Props) => {
                                   onPress={() => startEditingReview(review)}
                                   accessibilityRole="button"
                                 >
-                                  <Text style={[styles.inlineActionText, { color: colors.primary }]}>Edit</Text>
+                                  <Text
+                                    style={[
+                                      styles.inlineActionText,
+                                      { color: colors.primary },
+                                    ]}
+                                  >
+                                    Edit
+                                  </Text>
                                 </TouchableOpacity>
                                 <TouchableOpacity
-                                  onPress={() => void handleDeleteReview(review.id)}
+                                  onPress={() =>
+                                    void handleDeleteReview(review.id)
+                                  }
                                   accessibilityRole="button"
                                 >
-                                  <Text style={[styles.inlineActionText, { color: "#ef4444" }]}>Delete</Text>
+                                  <Text
+                                    style={[
+                                      styles.inlineActionText,
+                                      { color: "#ef4444" },
+                                    ]}
+                                  >
+                                    Delete
+                                  </Text>
                                 </TouchableOpacity>
                               </View>
                             )}
                           </View>
 
-                          <View style={styles.starRow}>{renderStars(review.rating, 14)}</View>
+                          <View style={styles.starRow}>
+                            {renderStars(review.rating, 14)}
+                          </View>
                           {review.comment ? (
-                            <Text style={[styles.reviewComment, { color: colors.textMuted }]}>
+                            <Text
+                              style={[
+                                styles.reviewComment,
+                                { color: colors.textMuted },
+                              ]}
+                            >
                               {review.comment}
                             </Text>
                           ) : null}
@@ -548,16 +616,17 @@ const ListerProfileScreen = ({ route }: Props) => {
                         size={20}
                         color={colors.textMuted}
                       />
-                      <Text style={[styles.reviewCopy, { color: colors.textMuted }]}>
+                      <Text
+                        style={[styles.reviewCopy, { color: colors.textMuted }]}
+                      >
                         No reviews yet. Be the first to leave one.
                       </Text>
                     </View>
                   )}
                 </View>
-
               </>
             )}
-            {!isLoading && (lister || listerProperties.length > 0) && (
+            {!isLoading && hasLoadedListerProfile && lister && (
               <View style={styles.listingsHeading}>
                 <Text style={[styles.sectionTitle, { color: colors.text }]}>
                   Active listings
@@ -596,6 +665,7 @@ const ListerProfileScreen = ({ route }: Props) => {
           paddingBottom:
             insets.bottom +
             (lister && (lister.phoneNumber || lister.email) ? 88 : 20),
+          gap: 5,
         }}
         showsVerticalScrollIndicator={false}
       />
@@ -813,7 +883,12 @@ const styles = StyleSheet.create({
     marginTop: 10,
   },
   listingsHeading: { paddingHorizontal: 16, paddingTop: 18, paddingBottom: 12 },
-  listingCarouselContent: { paddingHorizontal: 16, paddingTop: 12 },
+  listingCarouselContent: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    gap: 10,
+    justifyContent: "space-between",
+  },
   emptyListings: {
     textAlign: "center",
     paddingHorizontal: 20,

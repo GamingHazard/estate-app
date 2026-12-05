@@ -27,7 +27,6 @@ import {
 import { useProperties } from "./useProperties";
 import { useSavedProperties } from "./SavedPropertiesContext";
 import PropertyListingCard from "./PropertyListingCard";
-import { useAvatarUpload } from "../../shared/hooks/useAvatarUpload";
 
 const CATEGORIES = ["All", "Residential", "Commercial", "Land", "Special"];
 const PURPOSES = ["all", "rent", "sale"] as const;
@@ -40,9 +39,6 @@ const MarketplaceHomeScreen = () => {
   const route = useRoute<any>();
   const { colors, theme } = useTheme();
   const { user, openAuth } = useAuth();
-  const { chooseSource, isUploading } = useAvatarUpload();
-  const canManageProfileImage =
-    user?.role === "landlord" || user?.role === "propertyManager";
   const insets = useSafeAreaInsets();
   const {
     data: properties = [],
@@ -52,7 +48,7 @@ const MarketplaceHomeScreen = () => {
     error,
     refetch,
   } = useProperties();
-  const { isSaved, toggleSaved } = useSavedProperties();
+  const { isSaved, isSavePending, toggleSaved } = useSavedProperties();
   const [search, setSearch] = useState("");
   const [purpose, setPurpose] = useState<Purpose>("all");
   const [category, setCategory] = useState("All");
@@ -92,12 +88,12 @@ const MarketplaceHomeScreen = () => {
     propertyListRef.current?.scrollToOffset({ offset: 0, animated: true });
   };
 
-  const handleToggleSaved = (propertyId: string) => {
+  const handleToggleSaved = (property: Property) => {
     if (!user) {
       openAuth();
       return;
     }
-    toggleSaved(propertyId);
+    void toggleSaved(property);
   };
 
   const persistSearchHistory = async (value: string) => {
@@ -219,24 +215,6 @@ const MarketplaceHomeScreen = () => {
                 <Ionicons name="person-outline" size={20} color={colors.text} />
               )}
             </TouchableOpacity>
-            {canManageProfileImage && (
-              <TouchableOpacity
-                accessibilityRole="button"
-                accessibilityLabel="Change profile or business image"
-                onPress={chooseSource}
-                disabled={isUploading}
-                style={[
-                  styles.headerCameraButton,
-                  { backgroundColor: colors.primary, borderColor: colors.card },
-                ]}
-              >
-                {isUploading ? (
-                  <ActivityIndicator size="small" color="#ffffff" />
-                ) : (
-                  <Ionicons name="camera" size={12} color="#ffffff" />
-                )}
-              </TouchableOpacity>
-            )}
           </View>
         </View>
       </View>
@@ -385,10 +363,11 @@ const MarketplaceHomeScreen = () => {
             <PropertyListingCard
               property={item}
               saved={isSaved(item.id)}
+              savePending={isSavePending(item.id)}
               onPress={() =>
                 navigation.navigate("PropertyDetails", { property: item })
               }
-              onToggleSaved={() => handleToggleSaved(item.id)}
+              onToggleSaved={() => handleToggleSaved(item)}
             />
           </View>
         )}
@@ -659,17 +638,6 @@ const styles = StyleSheet.create({
   headerAvatarWrap: {
     width: 42,
     height: 42,
-  },
-  headerCameraButton: {
-    position: "absolute",
-    right: -3,
-    bottom: -3,
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 2,
-    alignItems: "center",
-    justifyContent: "center",
   },
   searchBox: {
     height: 52,
