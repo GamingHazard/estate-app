@@ -301,6 +301,7 @@ const Navigation = () => {
         <Stack.Screen
           name="Terms-and-Conditions"
           component={TermsAndConditions}
+          options={{ title: "Legal documents" }}
         />
         <Stack.Screen name="History" component={History} />
         <Stack.Screen

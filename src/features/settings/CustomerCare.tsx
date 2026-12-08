@@ -59,7 +59,7 @@ const faqs = [
   {
     question: "How can I contact customer support?",
     answer:
-      "You can reach us via email at support@estateapp.com or call our hotline at 1-800-ESTATE.",
+      "Submit a request using this Customer Care form or email support@humblesoultech.dev.",
   },
   {
     question: "How do I update my profile information?",
@@ -399,34 +399,8 @@ const CustomerCare: React.FC = () => {
           >
             <Ionicons name="mail-outline" size={20} color={colors.textMuted} />
             <Text style={{ color: colors.textMuted }}>
-              support@estateapp.com
+              support@humblesoultech.dev
             </Text>
-          </View>
-          <View
-            style={{
-              flexDirection: "row",
-              justifyContent: "center",
-              alignItems: "center",
-              gap: 4,
-            }}
-          >
-            <Ionicons name="call-outline" size={20} color={colors.textMuted} />
-            <Text style={{ color: colors.textMuted }}> +256 7xx-xxx-xxx</Text>
-          </View>
-          <View
-            style={{
-              flexDirection: "row",
-              justifyContent: "center",
-              alignItems: "center",
-              gap: 4,
-            }}
-          >
-            <MaterialCommunityIcons
-              name="whatsapp"
-              size={20}
-              color={colors.textMuted}
-            />
-            <Text style={{ color: colors.textMuted }}> +256 7xx-xxx-xxx</Text>
           </View>
         </View>
       </View>

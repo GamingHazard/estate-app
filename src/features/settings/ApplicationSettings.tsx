@@ -12,6 +12,7 @@ import {
   Text,
   View,
 } from "react-native";
+import { useNavigation } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import * as Location from "expo-location";
@@ -19,6 +20,7 @@ import * as Notifications from "expo-notifications";
 import appConfig from "../../../app.json";
 import { useTheme } from "../../shared/theme/ThemeContext";
 import { useAuth } from "../auth/AuthContext";
+import { NavigationProp } from "../../shared/types";
 import {
   SavedSearchFrequency,
 } from "./generalSettingsStore";
@@ -49,6 +51,7 @@ const normalizePermission = (permission: {
 
 const ApplicationSettings: React.FC = () => {
   const { colors } = useTheme();
+  const navigation = useNavigation<NavigationProp>();
   const { user } = useAuth();
   const isPropertyOwner =
     user?.role === "landlord" || user?.role === "propertyManager";
@@ -532,6 +535,44 @@ const ApplicationSettings: React.FC = () => {
           (value) => void updatePreference("notifyOwnersOnPropertyView", value),
           true,
         )}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Read legal documents"
+          onPress={() => navigation.navigate("Terms-and-Conditions")}
+          style={[
+            styles.permissionRow,
+            {
+              borderTopColor: colors.border,
+              borderTopWidth: StyleSheet.hairlineWidth,
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.permissionIcon,
+              { backgroundColor: `${colors.primary}18` },
+            ]}
+          >
+            <Ionicons
+              name="document-text-outline"
+              size={19}
+              color={colors.primary}
+            />
+          </View>
+          <View style={styles.permissionCopy}>
+            <Text style={[styles.rowTitle, { color: colors.text }]}>
+              Legal documents
+            </Text>
+            <Text style={[styles.rowDescription, { color: colors.textMuted }]}>
+              Read published terms, privacy, safety, and refund policies.
+            </Text>
+          </View>
+          <Ionicons
+            name="chevron-forward"
+            size={18}
+            color={colors.textMuted}
+          />
+        </Pressable>
       </View>
 
       {preferencesLoading ? (
