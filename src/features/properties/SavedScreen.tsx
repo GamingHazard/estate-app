@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { useTheme } from "../../shared/theme/ThemeContext";
+import { useInternetConnection } from "../../shared/hooks/useInternetConnection";
 import {
   formatPropertyPrice,
   getPrimaryPropertyImage,
@@ -21,9 +22,11 @@ import { getPropertyImageSource } from "../../shared/utils/propertyImages";
 
 const SavedScreen = () => {
   const { colors } = useTheme();
+  const isConnected = useInternetConnection();
   const navigation = useNavigation<NavigationProp>();
   const {
     savedProperties,
+    pendingSavedChangeCount,
     isLoading,
     loadError,
     reloadSavedProperties,
@@ -38,6 +41,12 @@ const SavedScreen = () => {
       </View>
 
       <View style={styles.content}>
+        {pendingSavedChangeCount > 0 && (
+          <Text style={[styles.emptySubText, { color: colors.textMuted }]}>
+            {pendingSavedChangeCount} saved change
+            {pendingSavedChangeCount === 1 ? "" : "s"} waiting to sync.
+          </Text>
+        )}
         {isLoading && savedProperties.length === 0 ? (
           <View style={styles.emptyContainer}>
             <ActivityIndicator size="large" color={colors.primary} />
@@ -50,11 +59,13 @@ const SavedScreen = () => {
             <Text style={[styles.emptySubText, { color: colors.textMuted }]}>
               {loadError}
             </Text>
-            <TouchableOpacity onPress={reloadSavedProperties}>
-              <Text style={[styles.emptySubText, { color: colors.primary }]}>
-                Try again
-              </Text>
-            </TouchableOpacity>
+            {isConnected && (
+              <TouchableOpacity onPress={reloadSavedProperties}>
+                <Text style={[styles.emptySubText, { color: colors.primary }]}>
+                  Try again
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
         ) : savedProperties.length > 0 ? (
           <>

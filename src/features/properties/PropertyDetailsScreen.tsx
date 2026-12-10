@@ -105,7 +105,12 @@ const PropertyDetailsScreen = ({ route }: Props) => {
   const navigation = useNavigation<NavigationProp>();
   const { colors } = useTheme();
   const { user, openAuth } = useAuth();
-  const { isSaved, isSavePending, toggleSaved } = useSavedProperties();
+  const {
+    isSaved,
+    isSavePending,
+    isSaveQueued,
+    toggleSaved,
+  } = useSavedProperties();
   const { width } = useWindowDimensions();
   const galleryHeight = Math.min(360, Math.max(220, width * 0.72));
   const insets = useSafeAreaInsets();
@@ -478,7 +483,15 @@ const PropertyDetailsScreen = ({ route }: Props) => {
                 busy: isSavePending(property.id),
               }}
               accessibilityLabel={
-                isSaved(property.id) ? "Remove saved property" : "Save property"
+                isSaveQueued(property.id)
+                  ? `Saved property change pending sync. ${
+                      isSaved(property.id)
+                        ? "Remove saved property"
+                        : "Save property"
+                    }`
+                  : isSaved(property.id)
+                    ? "Remove saved property"
+                    : "Save property"
               }
             >
               <Ionicons
@@ -486,6 +499,15 @@ const PropertyDetailsScreen = ({ route }: Props) => {
                 size={22}
                 color="white"
               />
+              {isSaveQueued(property.id) && (
+                <View style={styles.saveQueuedBadge}>
+                  <Ionicons
+                    name="cloud-upload-outline"
+                    size={12}
+                    color="white"
+                  />
+                </View>
+              )}
             </TouchableOpacity>
           )}
           <View style={styles.galleryCaption}>
@@ -1072,15 +1094,14 @@ const PropertyDetailsScreen = ({ route }: Props) => {
           ]}
         >
           {property.ownerId ? (
-            <>
+            <View style={styles.contactActionsRow}>
               <TouchableOpacity
-                style={[styles.contactButton, { backgroundColor: colors.primary, marginBottom: 8 }]}
+                style={[styles.contactButton, { backgroundColor: colors.primary }]}
                 onPress={() => void openPropertyChat()}
                 accessibilityRole="button"
               >
                 <Ionicons name="chatbubble-outline" size={21} color="white" />
                 <Text style={styles.contactButtonText}>Message owner</Text>
-                <Ionicons name="arrow-forward" size={18} color="white" />
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.contactButton, { backgroundColor: colors.card }]}
@@ -1093,9 +1114,8 @@ const PropertyDetailsScreen = ({ route }: Props) => {
               >
                 <Ionicons name="person-circle-outline" size={21} color={colors.text} />
                 <Text style={[styles.contactButtonText, { color: colors.text }]}>View lister</Text>
-                <Ionicons name="arrow-forward" size={18} color={colors.text} />
               </TouchableOpacity>
-            </>
+            </View>
           ) : (
             <View
               style={[
@@ -1196,6 +1216,17 @@ const styles = StyleSheet.create({
   },
   bookmarkButton: {
     right: 16,
+  },
+  saveQueuedBadge: {
+    position: "absolute",
+    right: -3,
+    bottom: -3,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#d97706",
   },
   galleryCaption: {
     position: "absolute",
@@ -1518,8 +1549,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 11,
   },
+  contactActionsRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
   contactButton: {
     minHeight: 50,
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",

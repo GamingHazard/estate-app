@@ -24,8 +24,9 @@ import { useAuth } from "../AuthContext";
 import { RegisterInput, UserRole } from "../authTypes";
 import { apiRequest } from "../../../shared/queryClient";
 import { useQuery } from "@tanstack/react-query";
+import TermsAndConditions from "../../settings/Terms&Conditions";
 
-type AuthScreenType = "login" | "register" | "verify" | "recovery";
+type AuthScreenType = "login" | "register" | "terms" | "verify" | "recovery";
 
 const formatDateOfBirth = (date: Date) =>
   `${String(date.getDate()).padStart(2, "0")}/${String(
@@ -288,7 +289,10 @@ const LoginForm: React.FC<{ colors: any; onForgotPassword: () => void }> = ({
   );
 };
 
-const RegistrationForm: React.FC<{ colors: any }> = ({ colors }) => {
+const RegistrationForm: React.FC<{
+  colors: any;
+  onOpenTerms: () => void;
+}> = ({ colors, onOpenTerms }) => {
   const { register, isLoading } = useAuth();
   const [formData, setFormData] = useState({
     firstName: "",
@@ -301,6 +305,7 @@ const RegistrationForm: React.FC<{ colors: any }> = ({ colors }) => {
     email: "",
     password: "",
     confirmPassword: "",
+    acceptedTerms: false,
   });
   const [focusedInput, setFocusedInput] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
@@ -313,6 +318,13 @@ const RegistrationForm: React.FC<{ colors: any }> = ({ colors }) => {
 
   const handleRegister = async () => {
     setRegistrationError("");
+    if (!formData.acceptedTerms) {
+      setRegistrationError(
+        "You must accept the Terms & Conditions to create an account.",
+      );
+      return;
+    }
+
     const password = formData.password.trim();
     const confirmPassword = formData.confirmPassword.trim();
 
@@ -342,6 +354,7 @@ const RegistrationForm: React.FC<{ colors: any }> = ({ colors }) => {
         phone: formData.contact.trim(),
         dob: formData.dateOfBirth.trim(),
         gender: formData.gender,
+        acceptedTerms: formData.acceptedTerms,
         ...(formData.role !== "user" ? { nin: formData.nin.trim() } : {}),
       };
 
@@ -362,11 +375,11 @@ const RegistrationForm: React.FC<{ colors: any }> = ({ colors }) => {
         email: "",
         password: "",
         confirmPassword: "",
+        acceptedTerms: false,
       });
       setDateOfBirthPickerValue(new Date());
       setShowDatePicker(false);
 
-      navigation.navigate("Home");
     } catch (error) {
       setRegistrationError(
         error instanceof Error
@@ -499,6 +512,35 @@ const RegistrationForm: React.FC<{ colors: any }> = ({ colors }) => {
       fontSize: 12,
       marginTop: 5,
       marginLeft: 4,
+    },
+    termsRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      marginTop: 4,
+    },
+    termsCheckbox: {
+      padding: 4,
+      marginRight: 8,
+    },
+    termsText: {
+      flex: 1,
+      color: colors.text,
+      fontSize: 14,
+      lineHeight: 20,
+    },
+    termsLink: {
+      color: colors.primary,
+      fontWeight: "600",
+      textDecorationLine: "underline",
+    },
+    termsHint: {
+      color: colors.textMuted,
+      fontSize: 12,
+      marginTop: 4,
+      marginLeft: 40,
+    },
+    disabledButton: {
+      opacity: 0.6,
     },
   });
 
@@ -758,10 +800,54 @@ const RegistrationForm: React.FC<{ colors: any }> = ({ colors }) => {
         </View>
       </View>
 
+      <View style={styles.termsRow}>
+        <TouchableOpacity
+          style={styles.termsCheckbox}
+          onPress={() =>
+            setFormData((previous) => ({
+              ...previous,
+              acceptedTerms: !previous.acceptedTerms,
+            }))
+          }
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: formData.acceptedTerms }}
+          accessibilityLabel="Accept the Terms and Conditions"
+        >
+          <MaterialIcons
+            name={
+              formData.acceptedTerms
+                ? "check-box"
+                : "check-box-outline-blank"
+            }
+            size={24}
+            color={formData.acceptedTerms ? colors.primary : colors.textMuted}
+          />
+        </TouchableOpacity>
+        <Text style={styles.termsText}>
+          I agree to the{" "}
+          <Text
+            style={styles.termsLink}
+            accessibilityRole="link"
+            onPress={onOpenTerms}
+          >
+            Terms & Conditions
+          </Text>
+          .
+        </Text>
+      </View>
+      {!formData.acceptedTerms ? (
+        <Text style={styles.termsHint}>
+          Accept the terms to enable account creation.
+        </Text>
+      ) : null}
+
       <TouchableOpacity
-        style={styles.button}
+        style={[
+          styles.button,
+          (!formData.acceptedTerms || isLoading) && styles.disabledButton,
+        ]}
         onPress={handleRegister}
-        disabled={isLoading}
+        disabled={isLoading || !formData.acceptedTerms}
       >
         <LinearGradient
           colors={["#4A90E2", "#357ABD"]}
@@ -1457,7 +1543,14 @@ const AuthScreens: React.FC<AuthScreensProps> = () => {
           />
         );
       case "register":
-        return <RegistrationForm colors={colors} />;
+        return (
+          <RegistrationForm
+            colors={colors}
+            onOpenTerms={() => setActiveScreen("terms")}
+          />
+        );
+      case "terms":
+        return null;
       case "verify":
         return <EmailVerificationForm colors={colors} />;
       case "recovery":
@@ -1469,6 +1562,14 @@ const AuthScreens: React.FC<AuthScreensProps> = () => {
         );
     }
   };
+
+  if (activeScreen === "terms") {
+    return (
+      <View style={[styles.container, { backgroundColor: colors.background }]}>
+        <TermsAndConditions onBack={() => setActiveScreen("register")} />
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>

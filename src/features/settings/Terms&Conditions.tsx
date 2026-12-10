@@ -29,7 +29,7 @@ const formatDate = (value: string | null) => {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString();
 };
 
-const TermsAndConditions: React.FC = () => {
+const TermsAndConditions: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
   const { colors } = useTheme();
   const [documents, setDocuments] = useState<LegalPolicyDocument[]>([]);
   const [selectedDocument, setSelectedDocument] =
@@ -72,6 +72,18 @@ const TermsAndConditions: React.FC = () => {
         style={styles.scroll}
         contentContainerStyle={styles.content}
       >
+        {onBack ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={onBack}
+            style={styles.backButton}
+          >
+            <Ionicons name="arrow-back" size={20} color={colors.primary} />
+            <Text style={[styles.backText, { color: colors.primary }]}>
+              Back to registration
+            </Text>
+          </Pressable>
+        ) : null}
         <Pressable
           accessibilityRole="button"
           onPress={() => setSelectedDocument(null)}
@@ -120,6 +132,18 @@ const TermsAndConditions: React.FC = () => {
           style={styles.scroll}
           contentContainerStyle={styles.content}
         >
+          {onBack ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={onBack}
+              style={styles.backButton}
+            >
+              <Ionicons name="arrow-back" size={20} color={colors.primary} />
+              <Text style={[styles.backText, { color: colors.primary }]}>
+                Back to registration
+              </Text>
+            </Pressable>
+          ) : null}
           <Text style={[styles.title, { color: colors.text }]}>
             Legal documents
           </Text>

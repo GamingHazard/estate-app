@@ -3,9 +3,15 @@ import { AppState, Platform, StatusBar } from "react-native";
 import { NavigationContainer } from "@react-navigation/native";
 import {
   focusManager,
-  QueryClientProvider,
+  onlineManager,
+  useIsRestoring,
   useQueryClient,
 } from "@tanstack/react-query";
+import NetInfo from "@react-native-community/netinfo";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client";
+import type { Persister } from "@tanstack/react-query-persist-client";
+import { createAsyncStoragePersister } from "@tanstack/query-async-storage-persister";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ThemeProvider, useTheme } from "../shared/theme/ThemeContext";
 import { AuthProvider, useAuth } from "../features/auth/AuthContext";
@@ -17,6 +23,7 @@ import { preloadImages } from "../shared/utils/imagePreloader";
 import { parsePropertyListResponse } from "../data/property";
 import {
   marketplaceDealsQueryOptions,
+  marketplacePropertiesQueryKey,
   marketplacePropertiesQueryOptions,
 } from "../features/properties/marketplaceQueries";
 import { NotificationLifecycle } from "../features/notifications/NotificationLifecycle";
@@ -24,6 +31,41 @@ import {
   handleNavigationReady,
   navigationRef,
 } from "./navigation/navigationRef";
+import {
+  OFFLINE_QUERY_CACHE_MAX_AGE,
+  shouldPersistQuery,
+} from "../shared/offlineQueryCache";
+
+const asyncStoragePersister = createAsyncStoragePersister({
+  storage: AsyncStorage,
+  key: "estate-app-query-cache-v1",
+});
+const queryPersister: Persister = {
+  persistClient: async (persistedClient) => {
+    try {
+      await asyncStoragePersister.persistClient(persistedClient);
+    } catch (error) {
+      console.error("Unable to persist the offline query cache:", error);
+      throw error;
+    }
+  },
+  restoreClient: async () => {
+    try {
+      return await asyncStoragePersister.restoreClient();
+    } catch (error) {
+      console.error("Unable to restore the offline query cache:", error);
+      throw error;
+    }
+  },
+  removeClient: async () => {
+    try {
+      await asyncStoragePersister.removeClient();
+    } catch (error) {
+      console.error("Unable to clear the offline query cache:", error);
+      throw error;
+    }
+  },
+};
 
 const AppStatusBar = ({ isSplash = false }: { isSplash?: boolean }) => {
   const { colors, theme } = useTheme();
@@ -41,6 +83,7 @@ const AppStatusBar = ({ isSplash = false }: { isSplash?: boolean }) => {
 
 const StartupGate = () => {
   const { isRestoringSession } = useAuth();
+  const isRestoringQueries = useIsRestoring();
   const startupQueryClient = useQueryClient();
   const [propertiesStatus, setPropertiesStatus] = useState<
     "loading" | "ready" | "error"
@@ -50,18 +93,48 @@ const StartupGate = () => {
   const [continueOffline, setContinueOffline] = useState(false);
 
   useEffect(() => {
+    if (isRestoringQueries) return;
     void preloadImages();
     void startupQueryClient
       .fetchQuery(marketplaceDealsQueryOptions())
       .catch((error) => {
         console.error("Unable to prefetch marketplace deals:", error);
       });
-  }, [startupQueryClient]);
+  }, [isRestoringQueries, startupQueryClient]);
 
   useEffect(() => {
     let active = true;
+    if (isRestoringQueries) return;
+
     setPropertiesStatus("loading");
     setPropertiesError("");
+
+    const cachedResponse =
+      startupQueryClient.getQueryData<unknown>(marketplacePropertiesQueryKey);
+    if (cachedResponse !== undefined) {
+      try {
+        parsePropertyListResponse(cachedResponse);
+        setPropertiesStatus("ready");
+        setPropertiesError("");
+        void startupQueryClient
+          .fetchQuery(marketplacePropertiesQueryOptions())
+          .catch((error) => {
+            console.error(
+              "Unable to refresh cached marketplace properties:",
+              error,
+            );
+          });
+        return () => {
+          active = false;
+        };
+      } catch (error) {
+        console.error("Persisted marketplace properties are invalid:", error);
+        startupQueryClient.removeQueries({
+          queryKey: marketplacePropertiesQueryKey,
+          exact: true,
+        });
+      }
+    }
 
     void startupQueryClient
       .fetchQuery(marketplacePropertiesQueryOptions())
@@ -80,9 +153,9 @@ const StartupGate = () => {
     return () => {
       active = false;
     };
-  }, [retryAttempt, startupQueryClient]);
+  }, [isRestoringQueries, retryAttempt, startupQueryClient]);
 
-  if (isRestoringSession) {
+  if (isRestoringSession || isRestoringQueries) {
     return (
       <>
         <AppStatusBar isSplash />
@@ -127,17 +200,42 @@ const StartupGate = () => {
 
 const App = () => {
   useEffect(() => {
-    if (Platform.OS === "web") return;
+    const appStateSubscription =
+      Platform.OS === "web"
+        ? undefined
+        : AppState.addEventListener("change", (state) => {
+            focusManager.setFocused(state === "active");
+          });
 
-    const subscription = AppState.addEventListener("change", (state) => {
-      focusManager.setFocused(state === "active");
+    const updateOnlineState = (state: {
+      isConnected: boolean | null;
+      isInternetReachable: boolean | null;
+    }) => {
+      onlineManager.setOnline(
+        state.isConnected !== false && state.isInternetReachable !== false,
+      );
+    };
+    void NetInfo.fetch().then(updateOnlineState).catch((error) => {
+      console.error("Unable to determine network status:", error);
     });
+    const networkSubscription = NetInfo.addEventListener(updateOnlineState);
 
-    return () => subscription.remove();
+    return () => {
+      appStateSubscription?.remove();
+      networkSubscription();
+    };
   }, []);
 
   return (
-    <QueryClientProvider client={queryClient}>
+    <PersistQueryClientProvider
+      client={queryClient}
+      persistOptions={{
+        persister: queryPersister,
+        maxAge: OFFLINE_QUERY_CACHE_MAX_AGE,
+        buster: "offline-marketplace-v1",
+        dehydrateOptions: { shouldDehydrateQuery: shouldPersistQuery },
+      }}
+    >
       <ThemeProvider>
         <AuthProvider>
           <SavedPropertiesProvider>
@@ -153,7 +251,7 @@ const App = () => {
           </SavedPropertiesProvider>
         </AuthProvider>
       </ThemeProvider>
-    </QueryClientProvider>
+    </PersistQueryClientProvider>
   );
 };
 

@@ -29,8 +29,15 @@ import {
   mockListerProfiles,
   PublicListerProfile,
 } from "../../data/mockListerProfiles";
+import {
+  OFFLINE_QUERY_CACHE_MAX_AGE,
+} from "../../shared/offlineQueryCache";
 import { useAuth } from "../auth/AuthContext";
 import { useProperties } from "./useProperties";
+import {
+  publicListerProfileQueryKey,
+  publicListerReviewSummaryQueryKey,
+} from "./publicListerProfiles";
 import { useSavedProperties } from "./SavedPropertiesContext";
 import PropertyListingCard from "./PropertyListingCard";
 
@@ -79,7 +86,12 @@ const ListerProfileScreen = ({ route }: Props) => {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { user: signedInUser, openAuth } = useAuth();
-  const { isSaved, isSavePending, toggleSaved } = useSavedProperties();
+  const {
+    isSaved,
+    isSavePending,
+    isSaveQueued,
+    toggleSaved,
+  } = useSavedProperties();
   const [draftRating, setDraftRating] = React.useState(5);
   const [draftComment, setDraftComment] = React.useState("");
   const [editingReviewId, setEditingReviewId] = React.useState<string | null>(
@@ -88,6 +100,7 @@ const ListerProfileScreen = ({ route }: Props) => {
   const [isSubmittingReview, setIsSubmittingReview] = React.useState(false);
   const {
     data: properties = [],
+    dataUpdatedAt: propertiesUpdatedAt,
     isLoading: propertiesLoading,
     isError: propertiesError,
     error: propertiesQueryError,
@@ -106,11 +119,13 @@ const ListerProfileScreen = ({ route }: Props) => {
     error: profileQueryError,
     refetch: refetchProfile,
   } = useQuery({
-    queryKey: ["users", userId, "public"],
+    queryKey: publicListerProfileQueryKey(userId),
     queryFn: getQueryFn<PublicProfileResponse>({
       on401: "throw",
       path: `/users/${encodeURIComponent(userId)}/public`,
     }),
+    staleTime: 5 * 60 * 1000,
+    gcTime: OFFLINE_QUERY_CACHE_MAX_AGE,
     enabled: Boolean(userId) && !mockProfile,
   });
   const { data: reviewResponse, refetch: refetchReviews } = useQuery({
@@ -120,13 +135,15 @@ const ListerProfileScreen = ({ route }: Props) => {
   });
   const { data: reviewSummaryResponse, refetch: refetchReviewSummary } =
     useQuery({
-      queryKey: ["users", userId, "reviews", "summary"],
+      queryKey: publicListerReviewSummaryQueryKey(userId),
       queryFn: getQueryFn<ReviewSummaryResponse>({ on401: "returnNull" }),
+      staleTime: 5 * 60 * 1000,
+      gcTime: OFFLINE_QUERY_CACHE_MAX_AGE,
       enabled: Boolean(userId),
     });
   const lister = mockProfile ?? profileResponse?.user;
   const hasLoadedListerProfile = Boolean(
-    mockProfile || (!profileLoading && !profileError && profileResponse?.user),
+    mockProfile || profileResponse?.user,
   );
   const listerProperties = properties.filter(
     (property) =>
@@ -141,8 +158,14 @@ const ListerProfileScreen = ({ route }: Props) => {
       totalReviews: lister?.totalReviews ?? reviews.length,
       ratingCount: lister?.ratingCount ?? reviews.length,
     } as ReviewSummaryResponse["summary"]);
-  const isLoading = profileLoading || propertiesLoading;
-  const canCreateReview = Boolean(signedInUser && signedInUser.id !== userId);
+  const isLoading =
+    !lister && isConnected && (profileLoading || propertiesLoading);
+  const canCreateReview = Boolean(
+    signedInUser && signedInUser.id !== userId && isConnected,
+  );
+  const reviewsUnavailableOffline = !isConnected && !reviewResponse;
+  const propertiesUnavailableOffline =
+    !isConnected && propertiesUpdatedAt === 0;
 
   const refreshReviews = async () => {
     await Promise.all([refetchReviews(), refetchReviewSummary()]);
@@ -256,6 +279,7 @@ const ListerProfileScreen = ({ route }: Props) => {
                   property={item}
                   saved={isSaved(item.id)}
                   savePending={isSavePending(item.id)}
+                  saveQueued={isSaveQueued(item.id)}
                   onPress={() =>
                     navigation.navigate("PropertyDetails", { property: item })
                   }
@@ -269,6 +293,22 @@ const ListerProfileScreen = ({ route }: Props) => {
         )}
         ListHeaderComponent={
           <>
+            {!isConnected && lister && (
+              <View
+                style={[
+                  styles.offlineNotice,
+                  {
+                    backgroundColor: colors.card,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <Text style={{ color: colors.textMuted }}>
+                  Offline - showing cached profile details, which may be out
+                  of date.
+                </Text>
+              </View>
+            )}
             {isLoading ? (
               <View style={styles.state}>
                 <ActivityIndicator size="large" color={colors.primary} />
@@ -285,7 +325,7 @@ const ListerProfileScreen = ({ route }: Props) => {
                 </Text>
                 <Text style={[styles.stateCopy, { color: colors.textMuted }]}>
                   {!isConnected
-                    ? "You are offline. Reconnect and try again."
+                    ? "You are offline. This profile has not been cached on this device."
                     : profileError
                       ? getErrorMessage(
                           profileQueryError,
@@ -554,7 +594,7 @@ const ListerProfileScreen = ({ route }: Props) => {
                               </View>
                             </View>
 
-                            {isOwnReview && (
+                            {isOwnReview && isConnected && (
                               <View style={styles.reviewActions}>
                                 <TouchableOpacity
                                   onPress={() => startEditingReview(review)}
@@ -619,7 +659,9 @@ const ListerProfileScreen = ({ route }: Props) => {
                       <Text
                         style={[styles.reviewCopy, { color: colors.textMuted }]}
                       >
-                        No reviews yet. Be the first to leave one.
+                        {reviewsUnavailableOffline
+                          ? "Review details are unavailable offline. The rating summary may be out of date."
+                          : "No reviews yet. Be the first to leave one."}
                       </Text>
                     </View>
                   )}
@@ -636,26 +678,40 @@ const ListerProfileScreen = ({ route }: Props) => {
           </>
         }
         ListEmptyComponent={
-          !isLoading && lister && propertiesError ? (
+          propertiesLoading && isConnected ? (
+            <View style={styles.listingError}>
+              <ActivityIndicator size="small" color={colors.primary} />
+            </View>
+          ) : lister && propertiesUnavailableOffline ? (
             <View style={styles.listingError}>
               <Text style={[styles.emptyListings, { color: colors.textMuted }]}>
-                {getErrorMessage(
-                  propertiesQueryError,
-                  "Active listings could not be loaded. Please try again.",
-                )}
+                This lister's active listings are not available offline.
               </Text>
-              <TouchableOpacity
-                style={[
-                  styles.retryButton,
-                  { backgroundColor: colors.primary },
-                ]}
-                onPress={() => void refetchProperties()}
-                accessibilityRole="button"
-              >
-                <Text style={styles.retryText}>Try again</Text>
-              </TouchableOpacity>
             </View>
-          ) : !isLoading && lister ? (
+          ) : lister && propertiesError ? (
+            <View style={styles.listingError}>
+              <Text style={[styles.emptyListings, { color: colors.textMuted }]}>
+                {!isConnected
+                  ? "This lister's active listings are not available offline."
+                  : getErrorMessage(
+                      propertiesQueryError,
+                      "Active listings could not be loaded. Please try again.",
+                    )}
+              </Text>
+              {isConnected && (
+                <TouchableOpacity
+                  style={[
+                    styles.retryButton,
+                    { backgroundColor: colors.primary },
+                  ]}
+                  onPress={() => void refetchProperties()}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.retryText}>Try again</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          ) : lister ? (
             <Text style={[styles.emptyListings, { color: colors.textMuted }]}>
               No active listings right now.
             </Text>
@@ -826,6 +882,13 @@ const styles = StyleSheet.create({
     gap: 9,
     paddingHorizontal: 12,
     marginTop: 10,
+    borderRadius: 8,
+  },
+  offlineNotice: {
+    marginHorizontal: 16,
+    marginTop: 10,
+    padding: 10,
+    borderWidth: 1,
     borderRadius: 8,
   },
   reviewCopy: { flex: 1, fontSize: 13 },

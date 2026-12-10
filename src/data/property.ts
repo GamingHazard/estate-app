@@ -454,41 +454,31 @@ export function getListingPriceLabel(listing?: PropertyListing): string {
   return `${price} / ${listing.billingPeriod.replace("one-time", "sale")}`;
 }
 
-export function getPropertyCardFacts(property: Property): string[] {
+export function getPropertyCardFacts(
+  property: Property,
+): { title: string; value: string }[] {
   const specifications = [
     ...property.specifications,
     ...(property.units[0]?.specifications ?? []),
   ];
-  const titlesByType: Record<string, string[]> = {
-    residential: ["Bedrooms", "Bathrooms", "Square Feet", "Area"],
-    commercial: [
-      "Total Square Feet",
-      "Square Feet",
-      "Floors",
-      "Number of Floors",
-      "Loading Docks",
-    ],
-    land: ["Total Acreage", "Acreage", "Zoning Classification", "Frontage"],
-    special: ["Total Area", "Parking Capacity", "Storage Units", "Classrooms"],
-  };
-  const priority = titlesByType[property.category] ?? [];
-  const facts: string[] = [];
+  const relevantFactTitles = [
+    /\bbedrooms?\b/i,
+    /\b(?:bathrooms?|showers?)\b/i,
+    /\b(?:square\s*(?:feet|foot|meters?|metres?)|sq\.?\s*(?:ft|m)|sqm|area|plot\s*size|acreage)\b/i,
+    /\bparking(?:\s*(?:spaces?|capacity))?\b/i,
+  ];
+  const facts: { title: string; value: string }[] = [];
 
-  for (const title of priority) {
+  for (const titlePattern of relevantFactTitles) {
     const specification = specifications.find(
-      (item) => item.title.trim().toLowerCase() === title.toLowerCase(),
+      (item) => titlePattern.test(item.title.trim()),
     );
-    if (specification?.value && !facts.includes(specification.value)) {
-      facts.push(specification.value);
+    if (
+      specification?.value &&
+      !facts.some((fact) => fact.value === specification.value)
+    ) {
+      facts.push({ title: specification.title, value: specification.value });
     }
-    if (facts.length === 3) return facts;
-  }
-
-  for (const specification of specifications) {
-    if (specification.value && !facts.includes(specification.value)) {
-      facts.push(specification.value);
-    }
-    if (facts.length === 3) break;
   }
 
   return facts;

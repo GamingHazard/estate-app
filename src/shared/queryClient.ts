@@ -32,6 +32,16 @@ const axiosClient = axios.create({
   baseURL: BASE_URL,
 });
 
+export class ApiRequestError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+  ) {
+    super(message);
+    this.name = "ApiRequestError";
+  }
+}
+
 const getPayloadMessage = (payload: unknown): string | undefined => {
   if (typeof payload === "string") {
     const message = payload.trim();
@@ -122,7 +132,7 @@ async function throwIfResNotOk(res: Response) {
     const message =
       getPayloadMessage(payload) ||
       `The server could not complete the request (${res.status}). Please try again.`;
-    throw new Error(message);
+    throw new ApiRequestError(message, res.status);
   }
 }
 

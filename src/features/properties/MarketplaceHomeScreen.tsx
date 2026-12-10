@@ -16,6 +16,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTheme } from "../../shared/theme/ThemeContext";
+import { useInternetConnection } from "../../shared/hooks/useInternetConnection";
 import { useAuth } from "../auth/AuthContext";
 import { NavigationProp } from "../../shared/types";
 import { apiRequest, getErrorMessage } from "../../shared/queryClient";
@@ -40,6 +41,7 @@ const MarketplaceHomeScreen = () => {
   const { colors, theme } = useTheme();
   const { user, openAuth } = useAuth();
   const insets = useSafeAreaInsets();
+  const isConnected = useInternetConnection();
   const {
     data: properties = [],
     isLoading,
@@ -48,7 +50,12 @@ const MarketplaceHomeScreen = () => {
     error,
     refetch,
   } = useProperties();
-  const { isSaved, isSavePending, toggleSaved } = useSavedProperties();
+  const {
+    isSaved,
+    isSavePending,
+    isSaveQueued,
+    toggleSaved,
+  } = useSavedProperties();
   const [search, setSearch] = useState("");
   const [purpose, setPurpose] = useState<Purpose>("all");
   const [category, setCategory] = useState("All");
@@ -364,6 +371,7 @@ const MarketplaceHomeScreen = () => {
               property={item}
               saved={isSaved(item.id)}
               savePending={isSavePending(item.id)}
+              saveQueued={isSaveQueued(item.id)}
               onPress={() =>
                 navigation.navigate("PropertyDetails", { property: item })
               }
@@ -373,6 +381,21 @@ const MarketplaceHomeScreen = () => {
         )}
         ListHeaderComponent={
           <>
+            {!isConnected && (
+              <View
+                style={[
+                  styles.offlineNotice,
+                  {
+                    backgroundColor: colors.card,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <Text style={{ color: colors.textMuted }}>
+                  Offline - showing saved listings, which may be out of date.
+                </Text>
+              </View>
+            )}
             {renderHeader()}
             {isError && filteredProperties.length > 0 && (
               <View
@@ -716,6 +739,13 @@ const styles = StyleSheet.create({
   },
   stateTitle: { fontSize: 17, fontWeight: "700", marginTop: 12 },
   stateCopy: { fontSize: 13, textAlign: "center", marginTop: 6 },
+  offlineNotice: {
+    marginHorizontal: 16,
+    marginTop: 10,
+    padding: 10,
+    borderWidth: 1,
+    borderRadius: 8,
+  },
   retryButton: {
     borderRadius: 7,
     paddingHorizontal: 18,

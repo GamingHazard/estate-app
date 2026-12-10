@@ -30,6 +30,7 @@ export type RegisterInput = {
   phone: string;
   dob: string;
   gender: string;
+  acceptedTerms: boolean;
   nin?: string;
 };
 

@@ -18,7 +18,9 @@ export function useInternetConnection() {
       try {
         const state = await NetInfo.fetch();
         if (isMounted) {
-          setIsConnected(state.isConnected ?? true);
+          setIsConnected(
+            state.isConnected !== false && state.isInternetReachable !== false,
+          );
           setIsInitialized(true);
         }
       } catch (error) {
@@ -35,7 +37,9 @@ export function useInternetConnection() {
     // Listen for connection changes
     const unsubscribe = NetInfo.addEventListener(state => {
       if (isMounted) {
-        setIsConnected(state.isConnected ?? true);
+        setIsConnected(
+          state.isConnected !== false && state.isInternetReachable !== false,
+        );
       }
     });
 

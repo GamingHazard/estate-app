@@ -1,6 +1,6 @@
 import React from "react";
 import { Image, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useTheme } from "../../shared/theme/ThemeContext";
 import {
   formatListingPrice,
@@ -14,10 +14,47 @@ import {
 import { useAuth } from "../auth/AuthContext";
 import { getPropertyImageSource } from "../../shared/utils/propertyImages";
 
+type PropertyFeatureIcon = React.ComponentProps<typeof Ionicons>["name"];
+type PropertyFactIcon =
+  React.ComponentProps<typeof MaterialCommunityIcons>["name"];
+
+const getFeatureIcon = (feature: string): PropertyFeatureIcon => {
+  const normalizedFeature = feature.toLowerCase();
+
+  if (/pool|swim/.test(normalizedFeature)) return "water-outline";
+  if (/gym|fitness/.test(normalizedFeature)) return "barbell-outline";
+  if (/parking|garage|car/.test(normalizedFeature)) return "car-outline";
+  if (/balcony|patio|terrace/.test(normalizedFeature)) return "sunny-outline";
+  if (/furnish|bedroom|bed/.test(normalizedFeature)) return "bed-outline";
+  if (/garden|lawn|yard/.test(normalizedFeature)) return "leaf-outline";
+  if (/air.?condition|\bac\b/.test(normalizedFeature)) return "snow-outline";
+  if (/security|gated|guard/.test(normalizedFeature)) {
+    return "shield-checkmark-outline";
+  }
+  if (/wi.?fi|internet/.test(normalizedFeature)) return "wifi-outline";
+  if (/generator|electric|power/.test(normalizedFeature)) return "flash-outline";
+
+  return "checkmark-circle-outline";
+};
+
+const getFactIcon = (title: string): PropertyFactIcon => {
+  const normalizedTitle = title.toLowerCase();
+
+  if (/bedroom/.test(normalizedTitle)) return "bed-outline";
+  if (/bathroom|shower/.test(normalizedTitle)) return "shower-head";
+  if (/area|square|acreage|plot size|\bsqm\b/.test(normalizedTitle)) {
+    return "arrow-expand-all";
+  }
+  if (/parking/.test(normalizedTitle)) return "parking";
+
+  return "information-outline";
+};
+
 type Props = {
   property: Property;
   saved: boolean;
   savePending: boolean;
+  saveQueued: boolean;
   onPress: () => void;
   onToggleSaved: () => void;
 };
@@ -26,6 +63,7 @@ export default function PropertyListingCard({
   property,
   saved,
   savePending,
+  saveQueued,
   onPress,
   onToggleSaved,
 }: Props) {
@@ -75,7 +113,13 @@ export default function PropertyListingCard({
               accessibilityRole="button"
               accessibilityState={{ disabled: savePending, busy: savePending }}
               accessibilityLabel={
-                saved ? "Remove saved property" : "Save property"
+                saveQueued
+                  ? `Saved property change pending sync. ${
+                      saved ? "Remove saved property" : "Save property"
+                    }`
+                  : saved
+                    ? "Remove saved property"
+                    : "Save property"
               }
             >
               <Ionicons
@@ -83,6 +127,11 @@ export default function PropertyListingCard({
                 size={20}
                 color="white"
               />
+              {saveQueued && (
+                <View style={styles.saveQueuedBadge}>
+                  <Ionicons name="cloud-upload-outline" size={11} color="white" />
+                </View>
+              )}
             </TouchableOpacity>
           )}
         </View>
@@ -129,24 +178,41 @@ export default function PropertyListingCard({
         </Text>
         {facts.length > 0 && (
           <View style={styles.factRow}>
-            {facts.map((fact) => (
-              <Text
-                key={fact}
-                style={[styles.fact, { color: colors.text }]}
-                numberOfLines={1}
-              >
-                {fact}
-              </Text>
+            {facts.map((fact, index) => (
+              <View key={`${fact.title}-${index}`} style={styles.factItem}>
+                <MaterialCommunityIcons
+                  name={getFactIcon(fact.title)}
+                  size={14}
+                  color={colors.text}
+                />
+                <Text
+                  style={[styles.fact, { color: colors.text }]}
+                  numberOfLines={1}
+                >
+                  {fact.value}
+                </Text>
+              </View>
             ))}
           </View>
         )}
         {property.features.length > 0 && (
-          <Text
-            style={[styles.features, { color: colors.textMuted }]}
-            numberOfLines={1}
-          >
-            {property.features.slice(0, 2).join(" · ")}
-          </Text>
+          <View style={styles.features}>
+            {property.features.slice(0, 2).map((feature, index) => (
+              <View key={`${feature}-${index}`} style={styles.featureItem}>
+                <Ionicons
+                  name={getFeatureIcon(feature)}
+                  size={14}
+                  color={colors.textMuted}
+                />
+                <Text
+                  style={[styles.featureText, { color: colors.textMuted }]}
+                  numberOfLines={1}
+                >
+                  {feature}
+                </Text>
+              </View>
+            ))}
+          </View>
         )}
       </View>
     </TouchableOpacity>
@@ -197,12 +263,24 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
   },
   saveButton: {
+    position: "relative",
     width: 38,
     height: 38,
     borderRadius: 19,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "rgba(0,0,0,0.5)",
+  },
+  saveQueuedBadge: {
+    position: "absolute",
+    right: -3,
+    bottom: -3,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#d97706",
   },
   photoCount: {
     position: "absolute",
@@ -259,12 +337,29 @@ const styles = StyleSheet.create({
     gap: 8,
     marginTop: 9,
   },
+  factItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    flexShrink: 1,
+  },
   fact: {
     flexShrink: 1,
     fontSize: 12,
   },
   features: {
-    fontSize: 12,
+    flexDirection: "row",
+    gap: 12,
     marginTop: 8,
+  },
+  featureItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    flex: 1,
+  },
+  featureText: {
+    flex: 1,
+    fontSize: 12,
   },
 });
