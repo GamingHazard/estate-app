@@ -27,6 +27,7 @@ export type RootStackParamList = {
     conversationId?: string;
     participantName: string;
     participantAvatar: string;
+    participantGender?: string;
     initialMessages: any[];
     conversationType?: "property" | "support" | "admin_direct";
   };

@@ -22,8 +22,15 @@ export const shouldPersistQuery = (query: PersistableQuery): boolean => {
     typeof key[1] === "string" &&
     key[2] === "reviews" &&
     key[3] === "summary";
+  const isMessagingQuery =
+    key[0] === "messaging" &&
+    (key[1] === "conversations" || key[1] === "messages") &&
+    typeof key[2] === "string";
 
   return (
-    isMarketplaceFeed || isPublicListerProfile || isPublicListerReviewSummary
+    isMarketplaceFeed ||
+    isPublicListerProfile ||
+    isPublicListerReviewSummary ||
+    isMessagingQuery
   );
 };

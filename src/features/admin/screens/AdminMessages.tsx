@@ -170,6 +170,7 @@ export function AdminMessages() {
             : "Estate support"
           : [peer?.firstName, peer?.lastName].filter(Boolean).join(" ") || "Property contact",
         participantAvatar: peer?.avatar?.url || "",
+        participantGender: peer?.gender,
         initialMessages: [],
       });
     } catch (error) {

@@ -500,29 +500,6 @@ const SettingsScreen = ({ navigation }: { navigation: any }) => {
           />
         </TouchableOpacity>
 
-        {/* Subscription Plans Btn */}
-        <TouchableOpacity
-          style={[styles.btns, { backgroundColor: colors.card }]}
-          onPress={() => navigation.navigate("Subscription")}
-          accessibilityRole="button"
-        >
-          <Ionicons
-            name="card-outline"
-            size={24}
-            color={colors.text}
-            style={styles.buttonIcon}
-          />
-          <Text style={[styles.buttonText, { color: colors.text }]}>
-            Subscription Plans
-          </Text>
-          <Ionicons
-            name="chevron-forward"
-            size={24}
-            color={colors.text}
-            style={styles.buttonIcon}
-          />
-        </TouchableOpacity>
-
         {/* User Manual Btn */}
         <TouchableOpacity
           style={[

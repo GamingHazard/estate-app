@@ -1,4 +1,10 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, {
+  useState,
+  useRef,
+  useEffect,
+  useMemo,
+  useLayoutEffect,
+} from "react";
 import {
   View,
   Text,
@@ -14,31 +20,43 @@ import {
   PanResponder,
   Animated,
   Alert,
-  Linking,
   ActivityIndicator,
   useWindowDimensions,
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
 import { File, Paths } from "expo-file-system";
-import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import {
+  useInfiniteQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import type { InfiniteData } from "@tanstack/react-query";
 import { useTheme } from "../theme/ThemeContext";
+import SkeletonLoader from "./SkeletonLoader";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../../features/auth/AuthContext";
 import {
   createMessagingSocket,
   deleteServerMessage,
+  getMessageAttachmentDownloadRequest,
   getMessages,
   hideConversation,
   markConversationRead,
-  restoreConversation,
   sendServerMessage,
   uploadMessageAttachment,
   ServerAttachment,
   ServerMessage,
 } from "../../features/messaging/messagingApi";
+import {
+  messagesQueryOptions,
+  messagingQueryKeys,
+} from "../../features/messaging/messagingQueries";
+import {
+  downloadToDownloads,
+  saveLocalFileToDownloads,
+} from "../../../modules/chat-downloads";
 
 interface LocalAttachment {
   uri: string;
@@ -52,6 +70,8 @@ interface ChatImagePreview {
   uri: string;
   fileName?: string | null;
   mimeType?: string | null;
+  conversationId?: string;
+  messageId?: string;
 }
 
 interface ChatMessage {
@@ -77,11 +97,74 @@ interface ChatMessage {
 interface ChatRoomProps {
   participantName: string;
   participantAvatar: string;
+  participantGender?: string;
   initialMessages: ChatMessage[];
   onBack?: () => void;
   conversationId?: string;
   conversationType?: "property" | "support" | "admin_direct";
 }
+
+const getAvatarSource = (avatarUrl?: string, gender?: string) => {
+  if (avatarUrl) return { uri: avatarUrl };
+  if (gender?.toLowerCase() === "female") {
+    return require("../../../assets/female 2.webp");
+  }
+  if (gender?.toLowerCase() === "male") {
+    return require("../../../assets/male.png");
+  }
+  return require("../../../assets/no-image 2.avif");
+};
+
+type MessagePage = Awaited<ReturnType<typeof getMessages>>;
+type CachedMessagePages = InfiniteData<MessagePage, unknown>;
+
+const ATTACHMENT_EXTENSIONS_BY_MIME: Record<string, string> = {
+  "application/pdf": "pdf",
+  "application/msword": "doc",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+    "docx",
+  "application/vnd.ms-excel": "xls",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+  "application/vnd.ms-powerpoint": "ppt",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation":
+    "pptx",
+  "application/zip": "zip",
+  "text/plain": "txt",
+  "text/csv": "csv",
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/gif": "gif",
+  "image/webp": "webp",
+  "video/mp4": "mp4",
+  "audio/mpeg": "mp3",
+};
+
+const getAttachmentExtension = (
+  fileName?: string | null,
+  mimeType?: string | null,
+) => {
+  const fileExtension = fileName
+    ?.split(/[\\/]/)
+    .pop()
+    ?.match(/\.([^.]+)$/)?.[1]
+    ?.toLowerCase();
+  if (fileExtension) return fileExtension;
+  const normalizedMimeType = mimeType?.split(";")[0].trim().toLowerCase();
+  return normalizedMimeType
+    ? ATTACHMENT_EXTENSIONS_BY_MIME[normalizedMimeType]
+    : undefined;
+};
+
+const getAttachmentDisplayName = (attachment: ServerAttachment) => {
+  const fileName = attachment.fileName?.split(/[\\/]/).pop()?.trim();
+  const extension = getAttachmentExtension(undefined, attachment.mimeType);
+
+  if (!fileName) return extension ? `Attachment.${extension}` : "Attachment";
+  if (extension && !/\.[^.]+$/.test(fileName)) {
+    return `${fileName}.${extension}`;
+  }
+  return fileName;
+};
 
 const toChatMessage = (
   message: ServerMessage,
@@ -127,9 +210,77 @@ const toChatMessage = (
   };
 };
 
+const toChatMessagesFromPages = (
+  data: CachedMessagePages | undefined,
+  currentUserId?: string,
+  currentUserAvatar?: string,
+  participantAvatar?: string,
+) => {
+  if (!data) return [];
+  const messageIndexes = new Map<string, number>();
+  const orderedMessages: ServerMessage[] = [];
+  for (const page of [...data.pages].reverse()) {
+    for (const message of page.messages) {
+      const existingIndex = messageIndexes.get(message._id);
+      if (existingIndex === undefined) {
+        messageIndexes.set(message._id, orderedMessages.length);
+        orderedMessages.push(message);
+      } else {
+        orderedMessages[existingIndex] = message;
+      }
+    }
+  }
+  return orderedMessages.map((message) =>
+    toChatMessage(
+      message,
+      currentUserId,
+      currentUserAvatar,
+      participantAvatar,
+    ),
+  );
+};
+
+const upsertCachedServerMessage = (
+  current: CachedMessagePages | undefined,
+  message: ServerMessage,
+): CachedMessagePages => {
+  const pages = current?.pages.slice() ?? [
+    { messages: [], hasMore: false, nextCursor: null },
+  ];
+  const latestPage = pages[0];
+  const existingIndex = latestPage.messages.findIndex(
+    (item) =>
+      item._id === message._id ||
+      item.clientMessageId === message.clientMessageId,
+  );
+  const latestMessages = latestPage.messages.slice();
+  if (existingIndex >= 0) latestMessages[existingIndex] = message;
+  else latestMessages.push(message);
+  pages[0] = { ...latestPage, messages: latestMessages };
+  return {
+    pages,
+    pageParams: current?.pageParams.slice() ?? [undefined],
+  };
+};
+
+const updateCachedServerMessages = (
+  current: CachedMessagePages | undefined,
+  update: (message: ServerMessage) => ServerMessage,
+): CachedMessagePages | undefined =>
+  current
+    ? {
+        ...current,
+        pages: current.pages.map((page) => ({
+          ...page,
+          messages: page.messages.map(update),
+        })),
+      }
+    : current;
+
 const ChatRoom: React.FC<ChatRoomProps> = ({
   participantName,
   participantAvatar,
+  participantGender,
   initialMessages,
   onBack,
   conversationId,
@@ -137,15 +288,40 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
 }) => {
   const { colors } = useTheme();
   const { user, openAuth } = useAuth();
+  const queryClient = useQueryClient();
+  const messageQueryKey = useMemo(
+    () =>
+      messagingQueryKeys.messages(
+        user?.id ?? null,
+        conversationId ?? null,
+      ),
+    [conversationId, user?.id],
+  );
+  const messagesQuery = useInfiniteQuery(
+    messagesQueryOptions(user?.id ?? null, conversationId ?? null),
+  );
   const isReadOnlyConversation = conversationType === "admin_direct";
   const insets = useSafeAreaInsets();
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const messageImageWidth = Math.min(220, screenWidth * 0.56);
-  const [messages, setMessages] = useState<ChatMessage[]>(initialMessages);
+  const initialMessagesRef = useRef(initialMessages);
+  initialMessagesRef.current = initialMessages;
+  const [messages, setMessages] = useState<ChatMessage[]>(() => {
+    const cachedData =
+      queryClient.getQueryData<CachedMessagePages>(messageQueryKey);
+    const cachedMessages = toChatMessagesFromPages(
+      cachedData,
+      user?.id,
+      user?.avatar?.url,
+      participantAvatar,
+    );
+    return cachedMessages.length ? cachedMessages : initialMessages;
+  });
   const [inputText, setInputText] = useState("");
   const [menuVisible, setMenuVisible] = useState(false);
   const [previewImage, setPreviewImage] = useState<ChatImagePreview | null>(null);
   const [isSavingImage, setIsSavingImage] = useState(false);
+  const [refreshError, setRefreshError] = useState(false);
   const [downloadingAttachmentId, setDownloadingAttachmentId] = useState<string | null>(null);
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
@@ -165,6 +341,61 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
     .slice()
     .reverse()
     .find((message) => message.sender === "other");
+  const cachedMessages = useMemo(
+    () =>
+      toChatMessagesFromPages(
+        messagesQuery.data,
+        user?.id,
+        user?.avatar?.url,
+        participantAvatar,
+      ),
+    [
+      messagesQuery.data,
+      participantAvatar,
+      user?.avatar?.url,
+      user?.id,
+    ],
+  );
+
+  useLayoutEffect(() => {
+    const cachedData =
+      queryClient.getQueryData<CachedMessagePages>(messageQueryKey);
+    const cached = toChatMessagesFromPages(
+      cachedData,
+      user?.id,
+      user?.avatar?.url,
+      participantAvatar,
+    );
+    setMessages(cached.length ? cached : initialMessagesRef.current);
+    const lastPage = cachedData?.pages[cachedData.pages.length - 1];
+    setHasOlderMessages(lastPage?.hasMore ?? false);
+    setOlderMessagesCursor(lastPage?.nextCursor ?? null);
+    setRefreshError(false);
+  }, [messageQueryKey, queryClient]);
+
+  useEffect(() => {
+    if (!messagesQuery.data) return;
+    setMessages((current) => {
+      const cachedIds = new Set(cachedMessages.map((message) => message.id));
+      const cachedClientIds = new Set(
+        cachedMessages
+          .map((message) => message.clientMessageId)
+          .filter((id): id is string => Boolean(id)),
+      );
+      const pendingMessages = current.filter(
+        (message) =>
+          message.clientMessageId &&
+          !cachedIds.has(message.id) &&
+          !cachedClientIds.has(message.clientMessageId) &&
+          (message.id === message.clientMessageId ||
+            message.deliveryStatus === "failed"),
+      );
+      return [...cachedMessages, ...pendingMessages];
+    });
+    const lastPage = messagesQuery.data.pages[messagesQuery.data.pages.length - 1];
+    setHasOlderMessages(lastPage?.hasMore ?? false);
+    setOlderMessagesCursor(lastPage?.nextCursor ?? null);
+  }, [cachedMessages, messagesQuery.data]);
 
   useEffect(() => {
     if (!previewImageUri) return;
@@ -203,30 +434,25 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
           .replace(/[^a-zA-Z0-9_-]/g, "_")
           .slice(0, 60) || "chat-image";
       const fileName = `${baseName}-${Date.now()}.${extension}`;
-      const imageFile = previewImage.uri.startsWith("file://")
-        ? new File(previewImage.uri)
-        : await File.downloadFileAsync(
-            previewImage.uri,
-            new File(Paths.cache, fileName),
-          );
 
       if (Platform.OS === "android") {
-        const directoryPermissions =
-          await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync(
-            FileSystem.StorageAccessFramework.getUriForDirectoryInRoot("Download"),
+        if (previewImage.uri.startsWith("file://")) {
+          await saveLocalFileToDownloads(previewImage.uri, fileName, mimeType);
+        } else {
+          if (!previewImage.conversationId || !previewImage.messageId) {
+            throw new Error("This image is not linked to a chat attachment.");
+          }
+          const downloadRequest = await getMessageAttachmentDownloadRequest(
+            previewImage.conversationId,
+            previewImage.messageId,
           );
-        if (!directoryPermissions.granted) return;
-
-        const destinationUri =
-          await FileSystem.StorageAccessFramework.createFileAsync(
-            directoryPermissions.directoryUri,
-            fileName.replace(/\.[^.]+$/, ""),
+          await downloadToDownloads(
+            downloadRequest.url,
+            downloadRequest.headers,
+            fileName,
             mimeType,
           );
-        await FileSystem.copyAsync({
-          from: imageFile.uri,
-          to: destinationUri,
-        });
+        }
         Alert.alert("Image downloaded", "The image was saved to Downloads.");
         return;
       }
@@ -235,6 +461,23 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
         if (!(await Sharing.isAvailableAsync())) {
           throw new Error("The system save menu is unavailable on this device.");
         }
+        const imageFile = previewImage.uri.startsWith("file://")
+          ? new File(previewImage.uri)
+          : await (async () => {
+              if (!previewImage.conversationId || !previewImage.messageId) {
+                throw new Error("This image is not linked to a chat attachment.");
+              }
+              const downloadRequest =
+                await getMessageAttachmentDownloadRequest(
+                  previewImage.conversationId,
+                  previewImage.messageId,
+                );
+              return File.downloadFileAsync(
+                downloadRequest.url,
+                new File(Paths.cache, fileName),
+                { headers: downloadRequest.headers },
+              );
+            })();
         await Sharing.shareAsync(imageFile.uri, {
           dialogTitle: "Save image to Files",
           mimeType,
@@ -263,9 +506,7 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
 
     setDownloadingAttachmentId(messageId);
     try {
-      const originalFileName =
-        attachment.fileName?.split(/[\\/]/).pop()?.trim() ||
-        `chat-attachment-${Date.now()}`;
+      const originalFileName = getAttachmentDisplayName(attachment);
       const extension = originalFileName.match(/\.[^.]+$/)?.[0] || "";
       const fileName = `${Date.now()}-${originalFileName}`;
       const mimeType =
@@ -273,28 +514,21 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
         (extension.toLowerCase() === ".pdf"
           ? "application/pdf"
           : "application/octet-stream");
-      const cachedFile = await File.downloadFileAsync(
-        attachment.url,
-        new File(Paths.cache, fileName),
+      if (!conversationId) {
+        throw new Error("This chat is not connected to a conversation.");
+      }
+      const downloadRequest = await getMessageAttachmentDownloadRequest(
+        conversationId,
+        messageId,
       );
 
       if (Platform.OS === "android") {
-        const directoryPermissions =
-          await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync(
-            FileSystem.StorageAccessFramework.getUriForDirectoryInRoot("Download"),
-          );
-        if (!directoryPermissions.granted) return;
-
-        const destinationUri =
-          await FileSystem.StorageAccessFramework.createFileAsync(
-            directoryPermissions.directoryUri,
-            fileName.replace(/\.[^.]+$/, ""),
-            mimeType,
-          );
-        await FileSystem.copyAsync({
-          from: cachedFile.uri,
-          to: destinationUri,
-        });
+        await downloadToDownloads(
+          downloadRequest.url,
+          downloadRequest.headers,
+          fileName,
+          mimeType,
+        );
         Alert.alert("Download complete", "The file was saved to Downloads.");
         return;
       }
@@ -303,6 +537,11 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
         if (!(await Sharing.isAvailableAsync())) {
           throw new Error("The system save menu is unavailable on this device.");
         }
+        const cachedFile = await File.downloadFileAsync(
+          downloadRequest.url,
+          new File(Paths.cache, fileName),
+          { headers: downloadRequest.headers },
+        );
         await Sharing.shareAsync(cachedFile.uri, {
           dialogTitle: "Save attachment to Files",
           mimeType,
@@ -323,42 +562,31 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
   };
 
   useEffect(() => {
-    if (!conversationId) return;
+    if (!conversationId || !user?.id) return;
     let active = true;
-    setMessages([]);
-    setHasOlderMessages(false);
-    setOlderMessagesCursor(null);
-    void restoreConversation(conversationId).catch((error) => {
-      console.error("Unable to restore conversation:", error);
-      if (active) Alert.alert("Unable to reopen conversation", "Please try again.");
-    });
     const refreshLatestMessages = async () => {
       const result = await getMessages(conversationId);
       if (!active) return;
-      const fetched = result.messages.map((message) =>
-        toChatMessage(message, user?.id, user?.avatar?.url, participantAvatar),
+      queryClient.setQueryData<CachedMessagePages>(
+        messageQueryKey,
+        (current) => {
+          if (!current) {
+            return { pages: [result], pageParams: [undefined] };
+          }
+          return {
+            pages: [result, ...current.pages.slice(1)],
+            pageParams: current.pageParams.slice(0, current.pages.length),
+          };
+        },
       );
-      setMessages((current) => {
-        const merged = [...current];
-        for (const message of fetched) {
-          const index = merged.findIndex(
-            (item) =>
-              item.id === message.id ||
-              (item.clientMessageId &&
-                item.clientMessageId === message.clientMessageId),
-          );
-          if (index >= 0) merged[index] = message;
-          else merged.push(message);
-        }
-        return merged;
-      });
-      setHasOlderMessages(result.hasMore);
-      setOlderMessagesCursor(result.nextCursor);
+      setRefreshError(false);
     };
-    void refreshLatestMessages().catch((error) => {
-      console.error("Unable to load chat messages:", error);
-      if (active) Alert.alert("Unable to load messages", "Please try again.");
-    });
+    if (queryClient.getQueryData(messageQueryKey)) {
+      void refreshLatestMessages().catch((error) => {
+        console.error("Unable to refresh cached chat messages:", error);
+        if (active) setRefreshError(true);
+      });
+    }
     void markConversationRead(conversationId).catch((error) => {
       console.error("Unable to mark conversation read:", error);
       if (active) Alert.alert("Unable to update read status", "Please try again.");
@@ -382,9 +610,10 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
               console.error("Unable to join messaging conversation:", result?.message);
               return;
             }
-            void refreshLatestMessages().catch((error) =>
-              console.error("Unable to recover messages after reconnect:", error),
-            );
+            void refreshLatestMessages().catch((error) => {
+              console.error("Unable to recover messages after reconnect:", error);
+              if (active) setRefreshError(true);
+            });
             void markConversationRead(conversationId).catch((error) =>
               console.error("Unable to mark conversation read:", error),
             );
@@ -405,6 +634,10 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
       if (socket.connected) joinConversation();
       socket.on("message:new", (message: ServerMessage) => {
         if (String(message.conversation) !== String(conversationId)) return;
+        queryClient.setQueryData<CachedMessagePages>(
+          messageQueryKey,
+          (current) => upsertCachedServerMessage(current, message),
+        );
         setMessages((current) => {
           const optimisticIndex = current.findIndex(
             (item) => item.clientMessageId === message.clientMessageId,
@@ -431,6 +664,20 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
         }
       });
       socket.on("message:deleted", ({ messageId }: { messageId: string }) => {
+        queryClient.setQueryData<CachedMessagePages>(
+          messageQueryKey,
+          (current) =>
+            updateCachedServerMessages(current, (message) =>
+              message._id === messageId
+                ? {
+                    ...message,
+                    deleted: true,
+                    text: "This message was deleted.",
+                    attachment: null,
+                  }
+                : message,
+            ),
+        );
         setMessages((current) =>
           current.map((item) =>
             item.id === messageId
@@ -447,6 +694,15 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
           String(eventConversationId) !== String(conversationId) ||
           String(readerId) === String(user?.id)
         ) return;
+        queryClient.setQueryData<CachedMessagePages>(
+          messageQueryKey,
+          (current) =>
+            updateCachedServerMessages(current, (message) =>
+              String(message.sender) === String(user?.id)
+                ? { ...message, status: "read" }
+                : message,
+            ),
+        );
         setMessages((current) =>
           current.map((item) =>
             item.sender === "you" && item.deliveryStatus !== "read"
@@ -465,6 +721,16 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
           String(eventConversationId) !== String(conversationId) ||
           String(receiverId) === String(user?.id)
         ) return;
+        queryClient.setQueryData<CachedMessagePages>(
+          messageQueryKey,
+          (current) =>
+            updateCachedServerMessages(current, (message) =>
+              String(message.sender) === String(user?.id) &&
+              message.status === "sent"
+                ? { ...message, status: "delivered" }
+                : message,
+            ),
+        );
         setMessages((current) =>
           current.map((item) =>
             item.sender === "you" && item.deliveryStatus === "sent"
@@ -487,7 +753,14 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
       if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
       socket?.disconnect();
     };
-  }, [conversationId, user?.id]);
+  }, [
+    conversationId,
+    messageQueryKey,
+    participantAvatar,
+    queryClient,
+    user?.avatar?.url,
+    user?.id,
+  ]);
 
   useEffect(() => {
     if (suppressAutoScrollRef.current) {
@@ -503,16 +776,19 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
     suppressAutoScrollRef.current = true;
     try {
       const result = await getMessages(conversationId, olderMessagesCursor);
-      const older = result.messages.map((message) =>
-        toChatMessage(message, user?.id, user?.avatar?.url, participantAvatar),
+      queryClient.setQueryData<CachedMessagePages>(
+        messageQueryKey,
+        (current) =>
+          current
+            ? {
+                pages: [...current.pages, result],
+                pageParams: [...current.pageParams, olderMessagesCursor],
+              }
+            : {
+                pages: [result],
+                pageParams: [olderMessagesCursor],
+              },
       );
-      setMessages((current) => {
-        const knownIds = new Set(current.map((message) => message.id));
-        return [
-          ...older.filter((message) => !knownIds.has(message.id)),
-          ...current,
-        ];
-      });
       setHasOlderMessages(result.hasMore);
       setOlderMessagesCursor(result.nextCursor);
     } catch (error) {
@@ -563,6 +839,10 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
               ),
             ),
         );
+        queryClient.setQueryData<CachedMessagePages>(
+          messageQueryKey,
+          (current) => upsertCachedServerMessage(current, message),
+        );
         setMessages((current) =>
           current.map((item) =>
             item.clientMessageId === clientMessageId
@@ -576,6 +856,10 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
           clientMessageId,
           text,
           replyToId && /^[a-f\d]{24}$/i.test(replyToId) ? replyToId : undefined,
+        );
+        queryClient.setQueryData<CachedMessagePages>(
+          messageQueryKey,
+          (current) => upsertCachedServerMessage(current, message),
         );
         setMessages((current) =>
           current.map((item) =>
@@ -761,6 +1045,20 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
     }
     try {
       await deleteServerMessage(conversationId, selectedMessageId);
+      queryClient.setQueryData<CachedMessagePages>(
+        messageQueryKey,
+        (current) =>
+          updateCachedServerMessages(current, (message) =>
+            message._id === selectedMessageId
+              ? {
+                  ...message,
+                  deleted: true,
+                  text: "This message was deleted.",
+                  attachment: null,
+                }
+              : message,
+          ),
+      );
       setMessages((current) =>
         current.map((message) =>
           message.id === selectedMessageId
@@ -785,6 +1083,19 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
           ? item.attachment?.url
           : undefined;
     const isImageMessage = Boolean(imageUri);
+    const attachmentDisplayName = item.attachment
+      ? getAttachmentDisplayName(item.attachment)
+      : item.pendingAttachment?.name ?? "";
+    const attachmentExtension = getAttachmentExtension(
+      attachmentDisplayName,
+      item.attachment?.mimeType ?? item.pendingAttachment?.type,
+    );
+    const attachmentLogoSource =
+      attachmentExtension === "pdf"
+        ? require("../../../assets/pdf-logo.png")
+        : attachmentExtension === "txt"
+          ? require("../../../assets/txt-logo.png")
+          : null;
     if (!replySwipeOffsets.current[item.id]) {
       replySwipeOffsets.current[item.id] = new Animated.Value(0);
     }
@@ -851,8 +1162,11 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
             { transform: [{ translateX: replySwipeOffset }] },
           ]}
         >
-        {!isYourMessage && participantAvatar ? (
-          <Image source={{ uri: participantAvatar }} style={styles.avatar} />
+        {!isYourMessage ? (
+          <Image
+            source={getAvatarSource(participantAvatar, participantGender)}
+            style={styles.avatar}
+          />
         ) : null}
         <View style={isYourMessage ? styles.sentMessageColumn : undefined}>
           <View
@@ -905,6 +1219,8 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
                 onPress={() =>
                   setPreviewImage({
                     uri: imageUri,
+                    conversationId: item.attachment ? conversationId : undefined,
+                    messageId: item.attachment ? item.id : undefined,
                     fileName:
                       item.attachment?.fileName ??
                       item.pendingAttachment?.name,
@@ -929,65 +1245,63 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
                 />
               </TouchableOpacity>
             ) : item.attachment ? (
-              <View style={styles.messageAttachmentFile}>
-                <TouchableOpacity
-                  style={styles.messageAttachmentOpen}
-                  onPress={() =>
-                    void Linking.openURL(item.attachment!.url).catch((error) => {
-                      console.error("Unable to open attachment:", error);
-                      Alert.alert("Unable to open attachment", "Please try again.");
-                    })
-                  }
-                  accessibilityRole="button"
-                  accessibilityLabel={`Open ${item.attachment.fileName || "attachment"}`}
-                >
+              <TouchableOpacity
+                style={styles.messageAttachmentFile}
+                onPress={() =>
+                  void downloadAttachment(item.id, item.attachment!)
+                }
+                disabled={downloadingAttachmentId !== null}
+                accessibilityRole="button"
+                accessibilityLabel={`Download ${attachmentDisplayName}`}
+                accessibilityState={{
+                  disabled: downloadingAttachmentId !== null,
+                  busy: downloadingAttachmentId === item.id,
+                }}
+              >
+                {downloadingAttachmentId === item.id ? (
+                  <ActivityIndicator
+                    size="small"
+                    color={isYourMessage ? "#ffffff" : colors.primary}
+                  />
+                ) : attachmentLogoSource ? (
+                  <Image
+                    source={attachmentLogoSource}
+                    style={styles.messageAttachmentLogo}
+                    resizeMode="contain"
+                  />
+                ) : (
                   <Ionicons
                     name={item.messageType === "video" ? "videocam-outline" : "document-outline"}
                     size={20}
                     color={isYourMessage ? "#ffffff" : colors.primary}
                   />
-                  <Text
-                    style={[
-                      styles.messageAttachmentName,
-                      { color: isYourMessage ? "#ffffff" : colors.text },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {item.attachment.fileName || "Open attachment"}
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.messageAttachmentDownload}
-                  onPress={() => void downloadAttachment(item.id, item.attachment!)}
-                  disabled={downloadingAttachmentId !== null}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Download ${item.attachment.fileName || "attachment"}`}
-                  accessibilityState={{
-                    disabled: downloadingAttachmentId !== null,
-                    busy: downloadingAttachmentId === item.id,
-                  }}
+                )}
+                <Text
+                  style={[
+                    styles.messageAttachmentName,
+                    { color: isYourMessage ? "#ffffff" : colors.text },
+                  ]}
+                  numberOfLines={2}
                 >
-                  {downloadingAttachmentId === item.id ? (
-                    <ActivityIndicator
-                      size="small"
-                      color={isYourMessage ? "#ffffff" : colors.primary}
-                    />
-                  ) : (
-                    <Ionicons
-                      name="download-outline"
-                      size={20}
-                      color={isYourMessage ? "#ffffff" : colors.primary}
-                    />
-                  )}
-                </TouchableOpacity>
-              </View>
+                  {attachmentDisplayName}
+                </Text>
+              </TouchableOpacity>
             ) : item.pendingAttachment ? (
               <View style={styles.messageAttachmentFile}>
-                <Ionicons
-                  name={item.pendingAttachment.kind === "video" ? "videocam-outline" : item.pendingAttachment.kind === "image" ? "image-outline" : "document-outline"}
-                  size={20}
-                  color={isYourMessage ? "#ffffff" : colors.primary}
-                />
+                {item.pendingAttachment.kind === "file" &&
+                attachmentLogoSource ? (
+                  <Image
+                    source={attachmentLogoSource}
+                    style={styles.messageAttachmentLogo}
+                    resizeMode="contain"
+                  />
+                ) : (
+                  <Ionicons
+                    name={item.pendingAttachment.kind === "video" ? "videocam-outline" : item.pendingAttachment.kind === "image" ? "image-outline" : "document-outline"}
+                    size={20}
+                    color={isYourMessage ? "#ffffff" : colors.primary}
+                  />
+                )}
                 <Text
                   style={[
                     styles.messageAttachmentName,
@@ -1063,7 +1377,10 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
           ) : null}
         </View>
         {isYourMessage && (
-          <Image source={{ uri: item.avatar }} style={styles.avatar} />
+          <Image
+            source={getAvatarSource(item.avatar || user?.avatar?.url, user?.gender)}
+            style={styles.avatar}
+          />
         )}
         </Animated.View>
       </TouchableOpacity>
@@ -1071,11 +1388,12 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
   };
 
   return (
-    <View
+    <KeyboardAvoidingView
       style={[
         styles.container,
         { backgroundColor: colors.background, paddingTop: insets.top },
       ]}
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
     >
       {/* Header */}
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
@@ -1101,16 +1419,10 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
             </Text>
           ) : (
             <>
-              {participantAvatar ? (
-                <Image
-                  source={{ uri: participantAvatar }}
-                  style={styles.headerAvatar}
-                />
-              ) : (
-                <View style={[styles.headerAvatar, styles.headerAvatarPlaceholder, { backgroundColor: colors.border }]}>
-                  <Ionicons name="person-outline" size={22} color={colors.textMuted} />
-                </View>
-              )}
+              <Image
+                source={getAvatarSource(participantAvatar, participantGender)}
+                style={styles.headerAvatar}
+              />
               <View style={styles.headerIdentity}>
                 <Text style={[styles.headerText, { color: colors.text }]}>
                   {participantName}
@@ -1248,23 +1560,100 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
         renderItem={renderMessage}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.messagesList}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
         maintainVisibleContentPosition={{ minIndexForVisible: 1 }}
         ListHeaderComponent={
-          hasOlderMessages ? (
-            <TouchableOpacity
-              style={styles.loadOlderButton}
-              onPress={() => void loadOlderMessages()}
-              disabled={loadingOlderMessages}
-            >
-              {loadingOlderMessages ? (
-                <ActivityIndicator size="small" color={colors.primary} />
-              ) : (
-                <Text style={[styles.loadOlderText, { color: colors.primary }]}>
-                  Load earlier messages
+          <View>
+            {refreshError && messages.length > 0 ? (
+              <TouchableOpacity
+                style={styles.refreshErrorButton}
+                onPress={() => {
+                  setRefreshError(false);
+                  void messagesQuery.refetch();
+                }}
+              >
+                <Text style={[styles.refreshErrorText, { color: colors.destructive }]}>
+                  Couldn't refresh messages - Tap to retry
                 </Text>
-              )}
-            </TouchableOpacity>
-          ) : null
+              </TouchableOpacity>
+            ) : null}
+            {hasOlderMessages ? (
+              <TouchableOpacity
+                style={styles.loadOlderButton}
+                onPress={() => void loadOlderMessages()}
+                disabled={loadingOlderMessages}
+              >
+                {loadingOlderMessages ? (
+                  <ActivityIndicator size="small" color={colors.primary} />
+                ) : (
+                  <Text style={[styles.loadOlderText, { color: colors.primary }]}>
+                    Load earlier messages
+                  </Text>
+                )}
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        }
+        ListEmptyComponent={
+          messagesQuery.isPending && user ? (
+            <View
+              style={styles.initialLoadMessages}
+              accessibilityLabel="Loading conversation"
+            >
+              {[0, 1, 2].map((item) => (
+                <View
+                  key={item}
+                  style={[
+                    styles.initialLoadBubble,
+                    item % 2 === 0
+                      ? styles.initialLoadOtherBubble
+                      : styles.initialLoadYourBubble,
+                    { backgroundColor: colors.card },
+                  ]}
+                >
+                  <SkeletonLoader style={styles.initialLoadLine} />
+                  <SkeletonLoader
+                    style={[
+                      styles.initialLoadLine,
+                      styles.initialLoadShortLine,
+                    ]}
+                  />
+                </View>
+              ))}
+            </View>
+          ) : messagesQuery.isError || refreshError ? (
+            <View style={styles.initialLoadError}>
+              <Text style={[styles.initialLoadErrorText, { color: colors.textMuted }]}>
+                Unable to load this conversation.
+              </Text>
+              <TouchableOpacity
+                onPress={() => void messagesQuery.refetch()}
+                accessibilityRole="button"
+              >
+                <Text style={[styles.loadOlderText, { color: colors.primary }]}>
+                  Try again
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : !user ? (
+            <View style={styles.initialLoadError}>
+              <Text style={[styles.initialLoadErrorText, { color: colors.textMuted }]}>
+                Sign in to view this conversation.
+              </Text>
+              <TouchableOpacity onPress={openAuth} accessibilityRole="button">
+                <Text style={[styles.loadOlderText, { color: colors.primary }]}>
+                  Sign in
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <View style={styles.initialLoadError}>
+              <Text style={[styles.initialLoadErrorText, { color: colors.textMuted }]}>
+                No messages yet. Start the conversation.
+              </Text>
+            </View>
+          )
         }
       />
 
@@ -1276,9 +1665,7 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
             This message is from Estate Team. Replies are not available in this conversation.
           </Text>
         </View>
-      ) : <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-        keyboardVerticalOffset={insets.top}
+      ) : <View
         style={[
           styles.inputContainer,
           {
@@ -1358,8 +1745,8 @@ const ChatRoom: React.FC<ChatRoomProps> = ({
           />
         </TouchableOpacity>
         </View>
-      </KeyboardAvoidingView>}
-    </View>
+      </View>}
+    </KeyboardAvoidingView>
   );
 };
 
@@ -1385,11 +1772,8 @@ const styles = StyleSheet.create({
     width: 45,
     height: 45,
     borderRadius: 22.5,
+    backgroundColor: "#FFFFFF",
     marginRight: 12,
-  },
-  headerAvatarPlaceholder: {
-    alignItems: "center",
-    justifyContent: "center",
   },
   headerText: {
     fontSize: 16,
@@ -1475,6 +1859,50 @@ const styles = StyleSheet.create({
     paddingVertical: 15,
     paddingHorizontal: 10,
   },
+  initialLoadMessages: {
+    paddingTop: 24,
+    paddingHorizontal: 10,
+  },
+  initialLoadBubble: {
+    width: "68%",
+    height: 54,
+    borderRadius: 12,
+    padding: 10,
+    marginVertical: 8,
+    justifyContent: "center",
+    gap: 7,
+  },
+  initialLoadOtherBubble: {
+    alignSelf: "flex-start",
+  },
+  initialLoadYourBubble: {
+    alignSelf: "flex-end",
+  },
+  initialLoadLine: {
+    height: 8,
+    width: "86%",
+    borderRadius: 4,
+  },
+  initialLoadShortLine: {
+    width: "54%",
+  },
+  initialLoadError: {
+    alignItems: "center",
+    padding: 24,
+    gap: 10,
+  },
+  initialLoadErrorText: {
+    fontSize: 14,
+    textAlign: "center",
+  },
+  refreshErrorButton: {
+    alignSelf: "center",
+    padding: 10,
+  },
+  refreshErrorText: {
+    fontSize: 12,
+    fontWeight: "600",
+  },
   messageWrapper: {
     flexDirection: "row",
     marginVertical: 8,
@@ -1510,6 +1938,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
+    backgroundColor: "#FFFFFF",
     marginHorizontal: 8,
   },
   messageBubble: {
@@ -1537,23 +1966,17 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 8,
     minWidth: 0,
+    maxWidth: "100%",
+    flexShrink: 1,
     paddingVertical: 6,
   },
-  messageAttachmentOpen: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    flex: 1,
-    minWidth: 0,
-  },
-  messageAttachmentDownload: {
-    width: 36,
-    height: 36,
-    alignItems: "center",
-    justifyContent: "center",
+  messageAttachmentLogo: {
+    width: 24,
+    height: 24,
   },
   messageAttachmentName: {
     flexShrink: 1,
+    minWidth: 0,
     maxWidth: 200,
     fontSize: 14,
     fontWeight: "600",

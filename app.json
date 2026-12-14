@@ -21,6 +21,7 @@
       "supportsTablet": true
     },
     "android": {
+      "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "foregroundImage": "./assets/ic_launcher_foreground.png",
         "backgroundColor": "#1F2937"
@@ -40,7 +41,8 @@
       "expo-secure-store",
       "expo-splash-screen",
       "expo-notifications",
-      "expo-web-browser"
+      "expo-web-browser",
+      "./modules/chat-downloads/app.plugin.js"
     ]
   }
 }

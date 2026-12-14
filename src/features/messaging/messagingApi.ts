@@ -44,6 +44,7 @@ export interface ServerConversation {
     _id: string;
     firstName?: string;
     lastName?: string;
+    gender?: string;
     avatar?: { url?: string };
     role?: string;
   }>;
@@ -84,6 +85,28 @@ export async function getMessages(
     hasMore: boolean;
     nextCursor: string | null;
   }>;
+}
+
+export async function getMessageAttachmentDownloadRequest(
+  conversationId: string,
+  messageId: string,
+) {
+  const token = await AsyncStorage.getItem("authToken");
+  if (!token) {
+    throw new Error("Sign in again to download this attachment.");
+  }
+  const apiUrl = process.env.EXPO_PUBLIC_API_URL;
+  if (!apiUrl) {
+    throw new Error("Chat downloads are not configured.");
+  }
+  const baseUrl = apiUrl.replace(/\/+$/, "");
+  const conversation = encodeURIComponent(conversationId);
+  const message = encodeURIComponent(messageId);
+
+  return {
+    url: `${baseUrl}/conversations/${conversation}/messages/${message}/attachment`,
+    headers: { Authorization: `Bearer ${token}` },
+  };
 }
 
 export async function sendServerMessage(

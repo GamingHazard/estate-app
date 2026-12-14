@@ -3,6 +3,8 @@ import { AuthResult, AuthUser, LoginInput, RegisterInput } from "./authTypes";
 import { apiRequest } from "../../shared/queryClient";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { unregisterNotificationDeviceToken } from "../notifications/notificationsApi";
+import { queryClient } from "../../shared/queryClient";
+import { clearMessagingQueriesForAccount } from "../messaging/messagingQueries";
 
 const USER_STORAGE_KEY = "userProfile";
 const TOKEN_STORAGE_KEY = "authToken";
@@ -95,6 +97,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         const user = normalizeUser(result.user);
         failureStage = "session";
         await persistSession(user, result.token);
+        clearMessagingQueriesForAccount(queryClient, user.id);
         setUser(user);
 
         console.log("Login successful:", user);
@@ -140,6 +143,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
 
       const user = normalizeUser(result.user);
       await persistSession(user, result.token);
+      clearMessagingQueriesForAccount(queryClient, user.id);
       setUser(user);
       setIsGuest(false);
       return { success: true, user };
@@ -160,16 +164,19 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
   const updateUser = async (updatedUser: AuthUser) => {
     const user = normalizeUser(updatedUser);
     await AsyncStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+    clearMessagingQueriesForAccount(queryClient, user.id);
     setUser(user);
     setIsGuest(false);
   };
 
   const continueAsGuest = () => {
+    clearMessagingQueriesForAccount(queryClient);
     setUser(null);
     setIsGuest(true);
   };
 
   const openAuth = () => {
+    clearMessagingQueriesForAccount(queryClient);
     setUser(null);
     setIsGuest(false);
   };
@@ -182,6 +189,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
       } catch (error) {
         console.error("Unable to unregister notification device:", error);
       }
+      clearMessagingQueriesForAccount(queryClient);
       await AsyncStorage.removeItem(USER_STORAGE_KEY);
       await AsyncStorage.removeItem(TOKEN_STORAGE_KEY);
       setUser(null);

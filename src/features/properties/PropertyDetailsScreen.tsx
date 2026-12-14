@@ -4,6 +4,8 @@ import {
   Text,
   StyleSheet,
   ScrollView,
+  KeyboardAvoidingView,
+  Platform,
   Image,
   TouchableOpacity,
   Modal,
@@ -195,6 +197,7 @@ const PropertyDetailsScreen = ({ route }: Props) => {
           [participant?.firstName, participant?.lastName].filter(Boolean).join(" ") ||
           "Property owner",
         participantAvatar: participant?.avatar?.url || "",
+        participantGender: participant?.gender,
         initialMessages: [],
       });
     } catch (error) {
@@ -415,10 +418,15 @@ const PropertyDetailsScreen = ({ route }: Props) => {
   };
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
+    <KeyboardAvoidingView
+      style={[styles.container, { backgroundColor: colors.background }]}
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
+    >
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
       >
         <View style={[styles.galleryContainer, { height: galleryHeight }]}>
           <ScrollView
@@ -1167,7 +1175,7 @@ const PropertyDetailsScreen = ({ route }: Props) => {
           )}
         </View>
       </Modal>
-    </View>
+    </KeyboardAvoidingView>
   );
 };
 

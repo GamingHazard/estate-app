@@ -180,6 +180,7 @@ export function MarketplacePropertyDetails({
   const [expandedUnitIds, setExpandedUnitIds] = useState<Set<string>>(
     () => new Set(),
   );
+  const [unitsExpanded, setUnitsExpanded] = useState(false);
 
   useEffect(() => {
     setDraft(property ?? null);
@@ -199,6 +200,7 @@ export function MarketplacePropertyDetails({
     setSelectedUnitIds(new Set());
     setUnitPage(0);
     setExpandedUnitIds(new Set());
+    setUnitsExpanded(false);
   }, [propertyId]);
 
   if (!property || !draft) {
@@ -408,10 +410,46 @@ export function MarketplacePropertyDetails({
   const occupiedUnitCount = activeUnits.filter(
     (unit) => unit.occupancyStatus === "occupied",
   ).length;
+  const vacantUnitCount = activeUnits.filter(
+    (unit) => unit.occupancyStatus === "vacant",
+  ).length;
+  const unknownOccupancyUnitCount = activeUnits.filter(
+    (unit) =>
+      !unit.occupancyStatus ||
+      unit.occupancyStatus === "unknown",
+  ).length;
+  const availableUnitCount = activeUnits.filter((unit) => {
+    const availability =
+      unit.availabilityStatus ??
+      (unit.isAvailable ? "available" : "unavailable");
+    return availability === "available";
+  }).length;
   const unavailableUnitCount = activeUnits.filter(
-    (unit) => unit.availabilityStatus === "unavailable",
+    (unit) => {
+      const availability =
+        unit.availabilityStatus ??
+        (unit.isAvailable ? "available" : "unavailable");
+      return availability === "unavailable";
+    },
   ).length;
   const archivedUnitCount = draft.units.length - activeUnits.length;
+  const combinedUnitPrices = activeUnits.reduce<Record<string, number>>(
+    (totals, unit) => {
+      const price =
+        typeof unit.price === "number" && unit.price > 0
+          ? unit.price
+          : unit.rent;
+      if (!Number.isFinite(price) || price <= 0) return totals;
+      const currency = unit.currency ?? listing?.currency ?? "UGX";
+      totals[currency] = (totals[currency] ?? 0) + price;
+      return totals;
+    },
+    {},
+  );
+  const combinedUnitPriceLabels = Object.entries(combinedUnitPrices).map(
+    ([currency, total]) =>
+      `${currency} ${total.toLocaleString("en-US")}${listingPurpose === "rent" ? "/month" : ""}`,
+  );
   const floorOptions = Array.from(
     new Set(
       draft.units
@@ -448,7 +486,7 @@ export function MarketplacePropertyDetails({
       (unit.isAvailable ? "available" : "unavailable");
     return availabilityFilter === "all" || availability === availabilityFilter;
   });
-  const unitPageSize = 25;
+  const unitPageSize = 20;
   const unitPageCount = Math.max(
     1,
     Math.ceil(filteredUnits.length / unitPageSize),
@@ -999,11 +1037,56 @@ export function MarketplacePropertyDetails({
           "Units",
           "business-outline",
           <>
-            <Text style={[styles.muted, { color: colors.textMuted }]}>
-              {activeUnits.length} active · {unitCounts.available} available ·{" "}
-              {occupiedUnitCount} occupied · {unavailableUnitCount} unavailable
-              {archivedUnitCount ? ` · ${archivedUnitCount} archived` : ""}
-            </Text>
+            <Pressable
+              style={[
+                styles.unitSummary,
+                { borderColor: colors.border, backgroundColor: colors.background },
+              ]}
+              onPress={() => setUnitsExpanded((expanded) => !expanded)}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: unitsExpanded }}
+              accessibilityLabel={
+                unitsExpanded
+                  ? "Collapse unit management"
+                  : "Expand unit management"
+              }
+            >
+              <View style={styles.unitSummaryCopy}>
+                <Text style={[styles.unitSummaryTitle, { color: colors.text }]}>
+                  {draft.units.length} total units
+                </Text>
+                <Text style={[styles.muted, { color: colors.textMuted }]}>
+                  {occupiedUnitCount} occupied · {vacantUnitCount} vacant
+                  {unknownOccupancyUnitCount
+                    ? ` · ${unknownOccupancyUnitCount} unknown`
+                    : ""}
+                  {"\n"}
+                  {availableUnitCount} available · {unavailableUnitCount} unavailable
+                  {archivedUnitCount
+                    ? ` · ${archivedUnitCount} archived`
+                    : ""}
+                </Text>
+                {combinedUnitPriceLabels.length > 0 && (
+                  <Text style={[styles.unitSummaryPrice, { color: colors.text }]}>
+                    Combined value: {combinedUnitPriceLabels.join(" + ")}
+                  </Text>
+                )}
+              </View>
+              <View style={styles.unitSummaryTrailing}>
+                <Text
+                  style={[styles.unitSummaryHint, { color: colors.textMuted }]}
+                >
+                  {unitsExpanded ? "Tap to hide units" : "Tap to see all units"}
+                </Text>
+                <Ionicons
+                  name={unitsExpanded ? "chevron-up" : "chevron-down"}
+                  size={22}
+                  color={colors.textMuted}
+                />
+              </View>
+            </Pressable>
+            {unitsExpanded && (
+              <>
             {canManageUnits && (
               <>
                 <TextInput
@@ -1415,6 +1498,8 @@ export function MarketplacePropertyDetails({
                 </Pressable>
               </View>
             )}
+              </>
+            )}
           </>,
         )}
 
@@ -1607,6 +1692,36 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     justifyContent: "space-between",
     gap: 10,
+  },
+  unitSummary: {
+    borderWidth: 1,
+    borderRadius: 8,
+    padding: 12,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  unitSummaryCopy: {
+    flex: 1,
+  },
+  unitSummaryTrailing: {
+    alignItems: "flex-end",
+  },
+  unitSummaryTitle: {
+    fontSize: 15,
+    fontWeight: "800",
+  },
+  unitSummaryHint: {
+    fontSize: 12,
+    marginBottom: 4,
+    textAlign: "right",
+  },
+  unitSummaryPrice: {
+    fontSize: 13,
+    fontWeight: "700",
+    lineHeight: 19,
+    marginTop: 6,
   },
   unitFilterInput: {
     borderWidth: 1,

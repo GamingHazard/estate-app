@@ -46,11 +46,14 @@ const isLegalPolicyDocument = (value: unknown): value is LegalPolicyDocument =>
   Array.isArray(value.sections) &&
   value.sections.every(isLegalPolicySection);
 
-function getPolicyApiBaseUrl() {
-  const configuredUrl = process.env.EXPO_PUBLIC_POLICY_API_URL?.trim();
+function getEstateApiBaseUrl() {
+  const isDevelopment = typeof __DEV__ !== "undefined" && __DEV__;
+  const configuredUrl =
+    process.env.EXPO_PUBLIC_API_URL?.trim() ||
+    (isDevelopment ? "http://localhost:4444/api" : "");
   if (!configuredUrl) {
     throw new Error(
-      "Published policies are not configured. Set EXPO_PUBLIC_POLICY_API_URL to the policy API base URL ending in /api.",
+      "Published policies are not configured. Set EXPO_PUBLIC_API_URL to the Estate API base URL ending in /api.",
     );
   }
 
@@ -58,10 +61,9 @@ function getPolicyApiBaseUrl() {
   try {
     baseUrl = new URL(configuredUrl);
   } catch {
-    throw new Error("EXPO_PUBLIC_POLICY_API_URL must be an absolute URL.");
+    throw new Error("EXPO_PUBLIC_API_URL must be an absolute URL.");
   }
 
-  const isDevelopment = typeof __DEV__ !== "undefined" && __DEV__;
   if (
     !["https:", ...(isDevelopment ? ["http:"] : [])].includes(baseUrl.protocol) ||
     baseUrl.username ||
@@ -70,7 +72,7 @@ function getPolicyApiBaseUrl() {
     baseUrl.hash
   ) {
     throw new Error(
-      "EXPO_PUBLIC_POLICY_API_URL must be an HTTPS URL without credentials, query, or fragment.",
+      "EXPO_PUBLIC_API_URL must be an HTTPS URL without credentials, query, or fragment.",
     );
   }
 
@@ -78,7 +80,7 @@ function getPolicyApiBaseUrl() {
 }
 
 export async function getPublishedLegalPolicies(): Promise<LegalPolicyDocument[]> {
-  const url = `${getPolicyApiBaseUrl()}/public/apps/property-fit/legal-documents`;
+  const url = `${getEstateApiBaseUrl()}/public/apps/property-fit/legal-documents`;
   let response: Response;
   try {
     response = await fetch(url, {
@@ -87,23 +89,23 @@ export async function getPublishedLegalPolicies(): Promise<LegalPolicyDocument[]
     });
   } catch (error) {
     const detail = error instanceof Error ? ` ${error.message}` : "";
-    throw new Error(`Could not connect to the policy service.${detail}`);
+    throw new Error(`Could not connect to Estate Server.${detail}`);
   }
 
   if (response.status === 404) {
     throw new Error(
-      "Property Fit's policy record is not configured in the policy service.",
+      "Property Fit's published policies are not configured in Estate Server.",
     );
   }
   if (!response.ok) {
     throw new Error(
-      `The policy service could not load published policies (HTTP ${response.status}).`,
+      `Estate Server could not load published policies (HTTP ${response.status}).`,
     );
   }
 
   const payload: unknown = await response.json();
   if (!isRecord(payload) || payload.success !== true || !isRecord(payload.data)) {
-    throw new Error("The policy service returned an invalid response.");
+    throw new Error("Estate Server returned an invalid policy response.");
   }
 
   const documents = payload.data.documents;
@@ -111,15 +113,13 @@ export async function getPublishedLegalPolicies(): Promise<LegalPolicyDocument[]
     !Array.isArray(documents) ||
     !documents.every(isLegalPolicyDocument)
   ) {
-    throw new Error("The policy service returned an invalid document list.");
+    throw new Error("Estate Server returned an invalid document list.");
   }
 
-  return documents
-    .filter((document) => document.type !== "cookies")
-    .map((document) => ({
-      ...document,
-      sections: [...document.sections].sort(
-        (left, right) => left.sortOrder - right.sortOrder,
-      ),
-    }));
+  return documents.map((document) => ({
+    ...document,
+    sections: [...document.sections].sort(
+      (left, right) => left.sortOrder - right.sortOrder,
+    ),
+  }));
 }
